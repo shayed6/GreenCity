@@ -1,0 +1,31 @@
+name = "greencity-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ENVIRONMENT = "production"
+DEFAULT_COINS_PER_BDT = "100"
+MIN_RECHARGE_BDT = "20"
+DAILY_CHECKIN_COIN_CENTS = "25"
+QUIZ_REWARD_COIN_CENTS = "50"
+QUIZ_DAILY_LIMIT = "100"
+# Comma-separated allowed origins (e.g. https://greencity.pages.dev,https://localhost,capacitor://localhost)
+ALLOWED_ORIGINS = ""
+# Comma-separated initial admin Google/email addresses
+ADMIN_EMAILS = ""
+# Google OAuth 2.0 Web Client ID (public ID, set via wrangler vars or dashboard)
+GOOGLE_CLIENT_ID = ""
+
+# Secrets (set with `wrangler secret put <NAME>`):
+# JWT_SECRET
+# TURNSTILE_SECRET_KEY
+
+[[d1_databases]]
+binding = "DB"
+database_name = "greencity-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "greencity-media"
