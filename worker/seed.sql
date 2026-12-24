@@ -5,7 +5,9 @@ INSERT OR IGNORE INTO admin_settings (key, value) VALUES
   ('min_recharge_bdt', '20'),
   ('daily_checkin_coin_cents', '25'),
   ('quiz_reward_coin_cents', '50'),
-  ('quiz_daily_limit', '100');
+  ('quiz_daily_limit', '100'),
+  ('scratch_min_coin_cents', '25'),
+  ('scratch_max_coin_cents', '500');
 
 INSERT OR IGNORE INTO quiz_questions (id, category, question_bn, options_json, correct_index, explanation_bn) VALUES
   ('q1', 'পরিবেশ ও প্রকৃতি', 'বাংলাদেশের জাতীয় গাছ কোনটি?', '["আম গাছ","বটগাছ","সুন্দরী গাছ","নারিকেল গাছ"]', 0, 'বাংলাদেশের জাতীয় গাছ হলো আম গাছ (Mangifera indica)।'),

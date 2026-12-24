@@ -46,10 +46,10 @@ export interface Env {
   MEDIA: R2Bucket;
   ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
+  FIREBASE_PROJECT_ID?: string;
+  ADMIN_EMAIL?: string;
   ADMIN_EMAILS?: string;
-  GOOGLE_CLIENT_ID?: string;
   TURNSTILE_SECRET_KEY?: string;
-  JWT_SECRET?: string;
   DEFAULT_COINS_PER_BDT?: string;
   MIN_RECHARGE_BDT?: string;
   DAILY_CHECKIN_COIN_CENTS?: string;

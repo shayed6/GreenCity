@@ -1,27 +1,43 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
-  ShieldAlert, Users, Coins, Wallet, CheckCircle2, XCircle, Plus, Trash2, RefreshCw, Calculator
+  ShieldAlert, Users, Coins, Wallet, CheckCircle2, XCircle, Plus, Trash2, RefreshCw, Calculator, BookOpen, SlidersHorizontal
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import type { AdminOverview, AdminQuizQuestion, FraudEventItem, RedemptionItem, UserProfile } from '../types';
+import type {
+  AdminLedgerData, AdminOverview, AdminQuizQuestion, AdminSettings, FraudEventItem, RedemptionItem, UserProfile
+} from '../types';
 
 const bn = (n: number) => new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 2 }).format(n);
+const bnInt = (n: number) => new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 0 }).format(n);
 
 interface Props {
   notify: (s: string) => void;
   onRefreshMe: () => Promise<void>;
+  onConfigUpdated?: () => Promise<void>;
 }
 
-type AdminTab = 'overview' | 'users' | 'recharges' | 'settlement' | 'quiz' | 'fraud';
+type AdminTab = 'overview' | 'users' | 'ledger' | 'settings' | 'recharges' | 'settlement' | 'quiz' | 'fraud';
 
-export function AdminPanel({ notify, onRefreshMe }: Props) {
+export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [ledger, setLedger] = useState<AdminLedgerData | null>(null);
+  const [ledgerUserFilter, setLedgerUserFilter] = useState('');
+  const [rewardSettings, setRewardSettings] = useState<AdminSettings | null>(null);
   const [recharges, setRecharges] = useState<RedemptionItem[]>([]);
   const [questions, setQuestions] = useState<AdminQuizQuestion[]>([]);
   const [fraud, setFraud] = useState<FraudEventItem[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // Reward settings form (integer minor units: 1 coin = 100 units)
+  const [sDaily, setSDaily] = useState('25');
+  const [sQuiz, setSQuiz] = useState('50');
+  const [sQuizLimit, setSQuizLimit] = useState('100');
+  const [sScratchMin, setSScratchMin] = useState('25');
+  const [sScratchMax, setSScratchMax] = useState('500');
+  const [sRate, setSRate] = useState('100');
+  const [sMinRecharge, setSMinRecharge] = useState('20');
 
   // Settlement runner
   const [month, setMonth] = useState('');
@@ -34,7 +50,7 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
   const [qCorrect, setQCorrect] = useState(0);
   const [qExp, setQExp] = useState('');
 
-  const loadTab = useCallback(async (active: AdminTab) => {
+  const loadTab = useCallback(async (active: AdminTab, userIdOverride?: string) => {
     setLoading(true);
     try {
       if (active === 'overview' || active === 'settlement') {
@@ -45,6 +61,25 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
       } else if (active === 'users') {
         const d = await apiRequest<{ users: UserProfile[] }>('/api/admin/users');
         setUsersList(d.users);
+      } else if (active === 'ledger') {
+        const targetUid = userIdOverride !== undefined ? userIdOverride : ledgerUserFilter;
+        const qs = targetUid ? `?userId=${encodeURIComponent(targetUid)}&limit=100` : '?limit=100';
+        const [uRes, lRes] = await Promise.all([
+          apiRequest<{ users: UserProfile[] }>('/api/admin/users'),
+          apiRequest<AdminLedgerData>(`/api/admin/ledger${qs}`),
+        ]);
+        setUsersList(uRes.users);
+        setLedger(lRes);
+      } else if (active === 'settings') {
+        const s = await apiRequest<AdminSettings>('/api/admin/settings');
+        setRewardSettings(s);
+        setSDaily(String(s.dailyCheckinCoinCents));
+        setSQuiz(String(s.quizRewardCoinCents));
+        setSQuizLimit(String(s.quizDailyLimit));
+        setSScratchMin(String(s.scratchMinCoinCents));
+        setSScratchMax(String(s.scratchMaxCoinCents));
+        setSRate(String(s.coinsPerBdt));
+        setSMinRecharge(String(s.minRechargeBdt));
       } else if (active === 'recharges') {
         const d = await apiRequest<{ redemptions: RedemptionItem[] }>('/api/admin/redemptions');
         setRecharges(d.redemptions);
@@ -60,7 +95,7 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, ledgerUserFilter]);
 
   useEffect(() => {
     void loadTab(tab);
@@ -76,6 +111,35 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
       await loadTab('users');
     } catch (e) {
       notify(e instanceof Error ? e.message : 'আপডেট ব্যর্থ');
+    }
+  };
+
+  const openUserLedger = (userId: string) => {
+    setLedgerUserFilter(userId);
+    setTab('ledger');
+  };
+
+  const saveRewardSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      const updated = await apiRequest<AdminSettings>('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          dailyCheckinCoinCents: Number(sDaily),
+          quizRewardCoinCents: Number(sQuiz),
+          quizDailyLimit: Number(sQuizLimit),
+          scratchMinCoinCents: Number(sScratchMin),
+          scratchMaxCoinCents: Number(sScratchMax),
+          coinsPerBdt: Number(sRate),
+          minRechargeBdt: Number(sMinRecharge),
+        }),
+      });
+      setRewardSettings(updated);
+      notify('রিওয়ার্ডের মান সফলভাবে সার্ভারে সংরক্ষিত হয়েছে');
+      if (onConfigUpdated) await onConfigUpdated();
+      await onRefreshMe();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'সেটিংস সংরক্ষণ ব্যর্থ');
     }
   };
 
@@ -165,6 +229,8 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
         {([
           ['overview', 'ওভারভিউ'],
           ['users', 'ব্যবহারকারী'],
+          ['ledger', 'কয়েন লেজার'],
+          ['settings', 'রিওয়ার্ড সেটিংস'],
           ['recharges', 'রিচার্জ কিউ'],
           ['settlement', 'মাসিক সেটেলমেন্ট'],
           ['quiz', 'কুইজ ব্যাংক'],
@@ -205,7 +271,8 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
             <h3>সিস্টেম ও সিকিউরিটি স্ট্যাটাস</h3>
             <div className="mini-stat"><span>ডাটাবেস ব্যাকএন্ড</span><b>{overview.readiness.database}</b></div>
             <div className="mini-stat"><span>মিডিয়া স্টোরেজ (R2)</span><b>{overview.readiness.storage}</b></div>
-            <div className="mini-stat"><span>Google Sign-In (Server)</span><b className={overview.readiness.googleSignInConfigured ? 'green-text' : 'red-text'}>{overview.readiness.googleSignInConfigured ? 'সক্রিয়' : 'কনফিগার করা নেই'}</b></div>
+            <div className="mini-stat"><span>Firebase Auth (Server)</span><b className={overview.readiness.firebaseAuthConfigured ? 'green-text' : 'red-text'}>{overview.readiness.firebaseAuthConfigured ? 'সক্রিয়' : 'কনফিগার করা নেই'}</b></div>
+            <div className="mini-stat"><span>ADMIN_EMAIL (Server)</span><b className={overview.readiness.adminEmailConfigured ? 'green-text' : 'red-text'}>{overview.readiness.adminEmailConfigured ? 'সেট করা আছে' : 'কনফিগার করা নেই'}</b></div>
             <div className="mini-stat"><span>Cloudflare Turnstile Secret</span><b className={overview.readiness.turnstileConfigured ? 'green-text' : 'red-text'}>{overview.readiness.turnstileConfigured ? 'সক্রিয়' : 'কনফিগার করা নেই'}</b></div>
             <div className="mini-stat"><span>রূপান্তর হার</span><b>{bn(overview.coinsPerBdt)} কয়েন = ৳১</b></div>
           </div>
@@ -233,12 +300,15 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
                   <tr key={u.id}>
                     <td><b>{u.name}</b><br /><small>{u.email}</small></td>
                     <td><span className="tag">{u.role}</span></td>
-                    <td>{bn(u.coinBalance)}</td>
+                    <td><b>{bn(u.coinBalance)}</b><br /><small>{bnInt(u.coinCents)} একক</small></td>
                     <td>৳{bn(u.bdtBalance)}</td>
                     <td><span className={`status-pill ${u.isBanned ? 'rejected' : 'paid'}`}>{u.isBanned ? 'স্থগিত' : 'সক্রিয়'}</span></td>
-                    <td>
-                      <button className="table-btn" onClick={() => void toggleBan(u)}>
-                        {u.isBanned ? 'সক্রিয় করুন' : 'স্থগিত করুন'}
+                    <td className="action-cell">
+                      <button className="table-btn" onClick={() => openUserLedger(u.id)}>
+                        <BookOpen size={13} /> লেজার
+                      </button>
+                      <button className={`table-btn ${u.isBanned ? 'ok' : 'danger'}`} onClick={() => void toggleBan(u)}>
+                        {u.isBanned ? 'আনব্লক' : 'ব্লক'}
                       </button>
                     </td>
                   </tr>
@@ -246,6 +316,128 @@ export function AdminPanel({ notify, onRefreshMe }: Props) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {tab === 'ledger' && (
+        <div className="panel">
+          <div className="panel-head">
+            <div>
+              <span className="eyebrow">IMMUTABLE COIN_LEDGER • 1 COIN = 100 UNITS</span>
+              <h3><BookOpen size={17} /> কয়েন লেজার অডিট</h3>
+            </div>
+            <select
+              value={ledgerUserFilter}
+              onChange={(e) => setLedgerUserFilter(e.target.value)}
+              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid #dce8de', background: '#fbfdfb', fontSize: 11 }}
+            >
+              <option value="">সকল ব্যবহারকারী</option>
+              {usersList.map((u) => (
+                <option key={u.id} value={u.id}>{u.name} ({u.email})</option>
+              ))}
+            </select>
+          </div>
+
+          {ledger && (
+            <>
+              <div className="stats-grid admin-stats" style={{ marginTop: 14, marginBottom: 14 }}>
+                <div className="stat-card">
+                  <div className="stat-top"><span>মোট লেজার এন্ট্রি</span></div>
+                  <strong>{bnInt(ledger.summary.totalEntries)}</strong>
+                  <div className="stat-foot">বাংলাদেশ তারিখ: {ledger.summary.bdToday}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-top"><span>লেজার যোগফল (একক)</span></div>
+                  <strong>{bnInt(ledger.summary.sumLedgerCents)}</strong>
+                  <div className="stat-foot">{bn(ledger.summary.sumLedgerCents / 100)} কয়েন</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-top"><span>ইউজার ব্যালেন্স (একক)</span></div>
+                  <strong>{bnInt(ledger.summary.sumUserCoinsCents)}</strong>
+                  <div className="stat-foot">{bn(ledger.summary.sumUserCoinsCents / 100)} কয়েন</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-top"><span>পার্থক্য (Drift)</span></div>
+                  <strong className={ledger.summary.driftCents === 0 ? 'green-text' : 'red-text'}>{bnInt(ledger.summary.driftCents)}</strong>
+                  <div className="stat-foot">{ledger.summary.driftCents === 0 ? 'লেজার ও ব্যালেন্স মিলেছে' : 'অসামঞ্জস্য ধরা পড়েছে'}</div>
+                </div>
+              </div>
+
+              {ledger.entries.length === 0 ? (
+                <p className="muted">এখনো কোনো coin_ledger এন্ট্রি নেই।</p>
+              ) : (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>ব্যবহারকারী</th>
+                        <th>ধরন</th>
+                        <th>পরিবর্তন (একক / কয়েন)</th>
+                        <th>ব্যালেন্স</th>
+                        <th>নোট ও সময়</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ledger.entries.map((entry) => (
+                        <tr key={entry.id}>
+                          <td><b>{entry.userName}</b><br /><small>{entry.userEmail}</small></td>
+                          <td><span className="tag">{entry.entryType}</span></td>
+                          <td>
+                            <b className={entry.amountCents >= 0 ? 'green-text' : 'red-text'}>
+                              {entry.amountCents >= 0 ? '+' : ''}{bnInt(entry.amountCents)} একক
+                            </b>
+                            <br />
+                            <small>{entry.amount >= 0 ? '+' : ''}{bn(entry.amount)} কয়েন</small>
+                          </td>
+                          <td><b>{bn(entry.balanceAfter)}</b><br /><small>{bnInt(entry.balanceAfterCents)} একক</small></td>
+                          <td><b>{entry.note}</b><br /><small>{entry.createdAt}</small></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'settings' && (
+        <div className="panel">
+          <span className="eyebrow">INTEGER MINOR UNITS • 100 UNITS = 1.00 COIN</span>
+          <h3><SlidersHorizontal size={17} /> রিওয়ার্ডের মান ও লিমিট</h3>
+          <p className="muted">সব হিসাব পূর্ণসংখ্যায় সার্ভারে সংরক্ষিত হয় (যেমন ২৫ একক = ০.২৫ কয়েন)। ডেইলি চেক-ইন বাংলাদেশ সময় (Asia/Dhaka, UTC+6) অনুযায়ী দিনে ১ বার গণনা হয়{rewardSettings ? ` • আজকের তারিখ: ${rewardSettings.bdToday}` : ''}।</p>
+          <form onSubmit={saveRewardSettings} className="gc-form admin-form">
+            <label>
+              <span>ডেইলি চেক-ইন পুরস্কার (একক) — বর্তমান: {bn((Number(sDaily) || 0) / 100)} কয়েন</span>
+              <input type="number" min={1} max={10000} step={1} value={sDaily} onChange={(e) => setSDaily(e.target.value)} required />
+            </label>
+            <label>
+              <span>সঠিক কুইজ উত্তর পুরস্কার (একক) — বর্তমান: {bn((Number(sQuiz) || 0) / 100)} কয়েন</span>
+              <input type="number" min={1} max={10000} step={1} value={sQuiz} onChange={(e) => setSQuiz(e.target.value)} required />
+            </label>
+            <label>
+              <span>দৈনিক কুইজ লিমিট (প্রশ্ন/দিন)</span>
+              <input type="number" min={1} max={500} step={1} value={sQuizLimit} onChange={(e) => setSQuizLimit(e.target.value)} required />
+            </label>
+            <label>
+              <span>স্ক্র্যাচ কার্ড সর্বনিম্ন (একক) — {bn((Number(sScratchMin) || 0) / 100)} কয়েন</span>
+              <input type="number" min={1} max={10000} step={1} value={sScratchMin} onChange={(e) => setSScratchMin(e.target.value)} required />
+            </label>
+            <label>
+              <span>স্ক্র্যাচ কার্ড সর্বোচ্চ (একক) — {bn((Number(sScratchMax) || 0) / 100)} কয়েন</span>
+              <input type="number" min={1} max={50000} step={1} value={sScratchMax} onChange={(e) => setSScratchMax(e.target.value)} required />
+            </label>
+            <label>
+              <span>রূপান্তর হার (কয়েন প্রতি ৳১)</span>
+              <input type="number" min={1} max={100000} step={1} value={sRate} onChange={(e) => setSRate(e.target.value)} required />
+            </label>
+            <label>
+              <span>ন্যূনতম মোবাইল রিচার্জ (৳)</span>
+              <input type="number" min={1} max={10000} step={1} value={sMinRecharge} onChange={(e) => setSMinRecharge(e.target.value)} required />
+            </label>
+            <button className="primary-btn" type="submit">রিওয়ার্ড সেটিংস সংরক্ষণ করুন</button>
+          </form>
         </div>
       )}
 

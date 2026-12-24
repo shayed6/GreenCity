@@ -3,14 +3,16 @@ import path from 'node:path';
 import fs from 'node:fs';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { createServer as createViteServer } from 'vite';
+import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from './worker/src/firebaseVerify';
 
 interface UserRec {
   id: string;
+  firebaseUid: string;
   email: string;
+  emailVerified: boolean;
   name: string;
   avatarUrl: string | null;
-  googleSub: string | null;
-  passwordHash: string | null;
+  authProvider: string;
   role: 'user' | 'admin';
   coinCents: number;
   bdtPaisa: number;
@@ -170,18 +172,21 @@ interface TvChannelRec {
   isLive: boolean;
 }
 
-// Runtime secret: reads JWT_SECRET from env, falls back to ephemeral in-memory random key
-const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+
+function getFirebaseProjectId(): string {
+  return (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'greencity-b0670').trim();
+}
 
 const OPERATORS = new Set(['Grameenphone', 'Robi', 'Banglalink', 'Airtel', 'Teletalk']);
 const BD_MOBILE_REGEX = /^01[3-9]\d{8}$/;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 
-// Server-side in-memory store mirroring D1 schema (NO fake users or fake coins)
+// Server-side in-memory store mirroring D1 schema (production uses Cloudflare D1 in /worker)
 const users = new Map<string, UserRec>();
+const usersByFirebaseUid = new Map<string, string>();
 const usersByEmail = new Map<string, string>();
 const coinLedger: LedgerRec[] = [];
 const bdtLedger: BdtLedgerRec[] = [];
@@ -202,9 +207,10 @@ const settings = {
   dailyCheckinCoinCents: 25,
   quizRewardCoinCents: 50,
   quizDailyLimit: 100,
+  scratchMinCoinCents: 25,
+  scratchMaxCoinCents: 500,
 };
 
-// Seed real content catalog only (mirrors worker/seed.sql)
 const quizQuestions = new Map<string, QuizQuestionRec>([
   ['q1', { id: 'q1', category: 'পরিবেশ ও প্রকৃতি', question: 'বাংলাদেশের জাতীয় গাছ কোনটি?', options: ['আম গাছ', 'বটগাছ', 'সুন্দরী গাছ', 'নারিকেল গাছ'], correctIndex: 0, explanation: 'বাংলাদেশের জাতীয় গাছ হলো আম গাছ (Mangifera indica)।', isActive: true, createdAt: new Date().toISOString() }],
   ['q2', { id: 'q2', category: 'জলবায়ু ও বায়ুমণ্ডল', question: 'গাছ সালোকসংশ্লেষণের মাধ্যমে বাতাস থেকে কোন গ্যাস শোষণ করে?', options: ['অক্সিজেন', 'কার্বন ডাই অক্সাইড', 'নাইট্রোজেন', 'হাইড্রোজেন'], correctIndex: 1, explanation: 'গাছ সূর্যের আলোর সাহায্যে কার্বন ডাই অক্সাইড শোষণ করে এবং অক্সিজেন ত্যাগ করে।', isActive: true, createdAt: new Date().toISOString() }],
@@ -251,67 +257,24 @@ function centsToNum(c: number): number {
   return Math.round(c) / 100;
 }
 
-function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 32).toString('hex');
-  return `scrypt:${salt}:${hash}`;
-}
-
-function verifyPassword(password: string, stored: string): boolean {
-  const parts = stored.split(':');
-  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
-  const derived = crypto.scryptSync(password, parts[1], 32);
-  const expected = Buffer.from(parts[2], 'hex');
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
-}
-
-function b64url(input: Buffer | string): string {
-  return Buffer.from(input).toString('base64url');
-}
-
-function signToken(payload: { sub: string; email: string; role: 'user' | 'admin'; exp: number }): string {
-  const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const body = b64url(JSON.stringify(payload));
-  const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
-  return `${header}.${body}.${sig}`;
-}
-
-function verifyToken(token: string): { sub: string; email: string; role: 'user' | 'admin'; exp: number } | null {
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const expected = crypto.createHmac('sha256', JWT_SECRET).update(`${parts[0]}.${parts[1]}`).digest('base64url');
-  const a = Buffer.from(parts[2]);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
-      sub: string;
-      email: string;
-      role: 'user' | 'admin';
-      exp: number;
-    };
-    if (!payload.sub || payload.exp < Math.floor(Date.now() / 1000)) return null;
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
 function sanitizeUser(u: UserRec) {
   return {
     id: u.id,
+    firebaseUid: u.firebaseUid,
     email: u.email,
+    emailVerified: u.emailVerified,
     name: u.name,
     avatarUrl: u.avatarUrl,
+    authProvider: u.authProvider,
     role: u.role,
+    coinCents: u.coinCents,
+    bdtPaisa: u.bdtPaisa,
     coinBalance: centsToNum(u.coinCents),
     bdtBalance: centsToNum(u.bdtPaisa),
     checkinStreak: u.checkinStreak,
     lastCheckinDate: u.lastCheckinDate,
     quizCorrectTotal: u.quizCorrectTotal,
     isBanned: u.isBanned,
-    hasGoogleLink: Boolean(u.googleSub),
     createdAt: u.createdAt,
   };
 }
@@ -346,28 +309,27 @@ function logFraud(userId: string | null, eventType: string, severity: 'low' | 'm
 }
 
 function isListedAdmin(email: string): boolean {
-  const list = (process.env.ADMIN_EMAILS || '')
+  const list = [process.env.ADMIN_EMAIL || '', process.env.ADMIN_EMAILS || '']
+    .join(',')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return list.includes(email.toLowerCase());
+  return list.includes(email.trim().toLowerCase());
 }
 
-function hasAnyAdmin(): boolean {
-  for (const u of users.values()) {
-    if (u.role === 'admin') return true;
+function secureScratchRewardCents(minCents = 25, maxCents = 500): number {
+  const safeMin = Math.max(1, Math.floor(minCents));
+  const safeMax = Math.max(safeMin, Math.floor(maxCents));
+  if (safeMin === 25 && safeMax === 500) {
+    const r = crypto.randomInt(0, 1000);
+    if (r < 450) return 25;
+    if (r < 720) return 50;
+    if (r < 870) return 75;
+    if (r < 945) return 100;
+    if (r < 985) return 200;
+    return 500;
   }
-  return false;
-}
-
-function secureScratchRewardCents(): number {
-  const r = crypto.randomInt(0, 1000);
-  if (r < 450) return 25;
-  if (r < 720) return 50;
-  if (r < 870) return 75;
-  if (r < 945) return 100;
-  if (r < 985) return 200;
-  return 500;
+  return crypto.randomInt(safeMin, safeMax + 1);
 }
 
 async function verifyTurnstile(token: unknown, ip: string, userId: string | null): Promise<{ ok: boolean; error?: string; status?: number }> {
@@ -380,7 +342,7 @@ async function verifyTurnstile(token: unknown, ip: string, userId: string | null
   }
   if (typeof token !== 'string' || token.length < 10) {
     logFraud(userId, 'turnstile_missing', 'medium', ip, 'Missing Turnstile token on protected action');
-    return { ok: false, error: 'Turnstile verification token is required.', status: 403 };
+    return { ok: false, error: 'Turnstile যাচাইকরণ সম্পন্ন করুন।', status: 403 };
   }
   const form = new URLSearchParams();
   form.set('secret', secret);
@@ -390,35 +352,49 @@ async function verifyTurnstile(token: unknown, ip: string, userId: string | null
   const data = (await res.json()) as { success?: boolean; 'error-codes'?: string[] };
   if (!data.success) {
     logFraud(userId, 'turnstile_failed', 'high', ip, `Codes: ${(data['error-codes'] || []).join(',')}`);
-    return { ok: false, error: 'Turnstile verification failed.', status: 403 };
+    return { ok: false, error: 'Turnstile যাচাইকরণ ব্যর্থ হয়েছে।', status: 403 };
   }
   return { ok: true };
 }
 
-async function verifyGoogleIdToken(idToken: string): Promise<{ sub: string; email: string; name: string; picture?: string } | null> {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  if (!clientId) return null;
-  const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
-  if (!res.ok) return null;
-  const data = (await res.json()) as {
-    sub?: string;
-    email?: string;
-    email_verified?: string | boolean;
-    aud?: string;
-    exp?: string;
-    name?: string;
-    picture?: string;
-  };
-  if (
-    !data.sub ||
-    !data.email ||
-    data.aud !== clientId ||
-    (data.email_verified !== 'true' && data.email_verified !== true) ||
-    Number(data.exp || 0) < Math.floor(Date.now() / 1000)
-  ) {
-    return null;
+function upsertFirebaseUser(fb: VerifiedFirebaseUser): UserRec {
+  // Admin role strictly requires BOTH server ADMIN_EMAIL match AND Firebase emailVerified === true
+  const role: 'user' | 'admin' = fb.emailVerified && isListedAdmin(fb.email) ? 'admin' : 'user';
+  const existingId = usersByFirebaseUid.get(fb.uid) || usersByEmail.get(fb.email);
+  let user = existingId ? users.get(existingId) : undefined;
+  if (!user) {
+    const id = crypto.randomUUID();
+    user = {
+      id,
+      firebaseUid: fb.uid,
+      email: fb.email,
+      emailVerified: fb.emailVerified,
+      name: fb.name,
+      avatarUrl: fb.picture,
+      authProvider: fb.provider,
+      role,
+      coinCents: 0,
+      bdtPaisa: 0,
+      checkinStreak: 0,
+      lastCheckinDate: null,
+      quizCorrectTotal: 0,
+      isBanned: false,
+      banReason: null,
+      createdAt: new Date().toISOString(),
+    };
+    users.set(id, user);
+    usersByFirebaseUid.set(fb.uid, id);
+    usersByEmail.set(fb.email, id);
+    return user;
   }
-  return { sub: data.sub, email: data.email.toLowerCase(), name: data.name || data.email.split('@')[0], picture: data.picture };
+  user.firebaseUid = fb.uid;
+  user.emailVerified = fb.emailVerified;
+  user.authProvider = fb.provider;
+  user.avatarUrl = fb.picture || user.avatarUrl;
+  if (fb.name) user.name = fb.name;
+  user.role = role;
+  usersByFirebaseUid.set(fb.uid, user.id);
+  return user;
 }
 
 function appendCoinLedger(user: UserRec, entryType: string, amountCents: number, idempotencyKey: string, note: string, refType?: string, refId?: string) {
@@ -486,28 +462,44 @@ interface AuthedRequest extends Request {
   user?: UserRec;
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  const projectId = getFirebaseProjectId();
+  if (!projectId) {
+    res.status(503).json({ error: 'FIREBASE_PROJECT_ID সার্ভার এনভায়রনমেন্টে সেট করা নেই।' });
+    return;
+  }
   const auth = req.headers.authorization || '';
   if (!auth.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required.' });
+    res.status(401).json({ error: 'Firebase Authentication required.' });
     return;
   }
-  const payload = verifyToken(auth.slice(7));
-  if (!payload) {
-    res.status(401).json({ error: 'Invalid or expired session.' });
+  const fb = await verifyFirebaseIdToken(auth.slice(7).trim(), projectId);
+  if (!fb) {
+    res.status(401).json({ error: 'Invalid or expired Firebase ID token.' });
     return;
   }
-  const user = users.get(payload.sub);
-  if (!user || user.isBanned) {
-    res.status(403).json({ error: 'Account unavailable or suspended.' });
+  const user = upsertFirebaseUser(fb);
+  if (user.isBanned) {
+    res.status(403).json({ error: 'অ্যাকাউন্টটি স্থগিত করা হয়েছে।' });
     return;
   }
   req.user = user;
   next();
 }
 
+function requireVerifiedEmail(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.user?.emailVerified) {
+    res.status(403).json({
+      error: 'কয়েন অর্জন বা লেনদেনের আগে আপনার ইমেইল যাচাই (Verify) করুন।',
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+    return;
+  }
+  next();
+}
+
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.user || req.user.role !== 'admin') {
+  if (!req.user || req.user.role !== 'admin' || !req.user.emailVerified || !isListedAdmin(req.user.email)) {
     logFraud(req.user?.id || null, 'unauthorized_admin_access', 'high', clientIp(req), `Attempted ${req.method} ${req.path}`);
     res.status(403).json({ error: 'Admin access required.' });
     return;
@@ -540,10 +532,10 @@ async function start() {
     next();
   });
 
-  // Binary image upload route BEFORE express.json()
   app.post(
     '/api/trees/:id/photo',
     requireAuth,
+    requireVerifiedEmail,
     express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' }),
     (req: AuthedRequest, res: Response) => {
       const user = req.user!;
@@ -581,12 +573,14 @@ async function start() {
       runtime: 'node-preview',
       database: 'in-memory-preview (D1 schema ready in /worker)',
       storage: 'in-memory-preview (R2 handler ready in /worker)',
-      googleSignInConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
+      firebaseAuthConfigured: Boolean(getFirebaseProjectId()),
       turnstileConfigured: Boolean(process.env.TURNSTILE_SECRET_KEY),
-      jwtConfigured: Boolean(process.env.JWT_SECRET),
-      hasAdminAccount: hasAnyAdmin(),
+      adminEmailConfigured: Boolean((process.env.ADMIN_EMAIL || process.env.ADMIN_EMAILS || '').trim()),
       coinsPerBdt: settings.coinsPerBdt,
       minRechargeBdt: settings.minRechargeBdt,
+      dailyCheckinCoin: centsToNum(settings.dailyCheckinCoinCents),
+      quizRewardCoin: centsToNum(settings.quizRewardCoinCents),
+      bdToday: bdDateString(0),
     });
   });
 
@@ -654,137 +648,11 @@ async function start() {
     res.json({ leaders });
   });
 
-  app.post('/api/auth/google', async (req, res) => {
-    const ip = clientIp(req);
-    if (!process.env.GOOGLE_CLIENT_ID) {
-      res.status(503).json({ error: 'GOOGLE_CLIENT_ID সার্ভার এনভায়রনমেন্টে সেট করা নেই।' });
-      return;
-    }
-    if (!checkRateLimit(`auth:${ip}`, 20, 60)) {
-      res.status(429).json({ error: 'Too many requests.' });
-      return;
-    }
-    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken : '';
-    const verified = await verifyGoogleIdToken(idToken);
-    if (!verified) {
-      logFraud(null, 'invalid_google_token', 'medium', ip, 'Failed Google ID token verification');
-      res.status(401).json({ error: 'Invalid or expired Google Sign-In token.' });
-      return;
-    }
-    let existingId = usersByEmail.get(verified.email);
-    let user = existingId ? users.get(existingId) : undefined;
-    if (!user) {
-      const id = crypto.randomUUID();
-      user = {
-        id,
-        email: verified.email,
-        name: verified.name,
-        avatarUrl: verified.picture || null,
-        googleSub: verified.sub,
-        passwordHash: null,
-        role: isListedAdmin(verified.email) ? 'admin' : 'user',
-        coinCents: 0,
-        bdtPaisa: 0,
-        checkinStreak: 0,
-        lastCheckinDate: null,
-        quizCorrectTotal: 0,
-        isBanned: false,
-        banReason: null,
-        createdAt: new Date().toISOString(),
-      };
-      users.set(id, user);
-      usersByEmail.set(user.email, id);
-    } else if (!user.googleSub) {
-      user.googleSub = verified.sub;
-      user.avatarUrl = verified.picture || user.avatarUrl;
-    }
-    if (user.isBanned) {
-      res.status(403).json({ error: 'Account is suspended.' });
-      return;
-    }
-    const token = signToken({ sub: user.id, email: user.email, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 * 7 });
-    res.json({ token, user: sanitizeUser(user) });
-  });
-
-  app.post('/api/auth/register', async (req, res) => {
-    const ip = clientIp(req);
-    if (!checkRateLimit(`reg:${ip}`, 10, 60)) {
-      res.status(429).json({ error: 'Too many registration attempts.' });
-      return;
-    }
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
-    const name = String(req.body?.name || '').trim();
-    if (!email.includes('@') || email.length > 160 || password.length < 8 || name.length < 2 || name.length > 80) {
-      res.status(400).json({ error: 'সঠিক নাম, ইমেইল এবং কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড দিন।' });
-      return;
-    }
-    const turnstile = await verifyTurnstile(req.body?.turnstileToken, ip, null);
-    if (!turnstile.ok) {
-      res.status(turnstile.status || 403).json({ error: turnstile.error });
-      return;
-    }
-    if (usersByEmail.has(email)) {
-      res.status(409).json({ error: 'এই ইমেইলে ইতিমধ্যেই অ্যাকাউন্ট রয়েছে।' });
-      return;
-    }
-    const role: 'user' | 'admin' =
-      isListedAdmin(email) || (req.body?.claimInitialAdmin === true && !hasAnyAdmin() && !(process.env.ADMIN_EMAILS || '').trim())
-        ? 'admin'
-        : 'user';
-
-    const id = crypto.randomUUID();
-    const user: UserRec = {
-      id,
-      email,
-      name,
-      avatarUrl: null,
-      googleSub: null,
-      passwordHash: hashPassword(password),
-      role,
-      coinCents: 0,
-      bdtPaisa: 0,
-      checkinStreak: 0,
-      lastCheckinDate: null,
-      quizCorrectTotal: 0,
-      isBanned: false,
-      banReason: null,
-      createdAt: new Date().toISOString(),
-    };
-    users.set(id, user);
-    usersByEmail.set(email, id);
-    const token = signToken({ sub: user.id, email: user.email, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 * 7 });
-    res.status(201).json({ token, user: sanitizeUser(user) });
-  });
-
-  app.post('/api/auth/login', (req, res) => {
-    const ip = clientIp(req);
-    if (!checkRateLimit(`login:${ip}`, 15, 60)) {
-      res.status(429).json({ error: 'Too many login attempts.' });
-      return;
-    }
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
-    const uid = usersByEmail.get(email);
-    const user = uid ? users.get(uid) : undefined;
-    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
-      res.status(401).json({ error: 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।' });
-      return;
-    }
-    if (user.isBanned) {
-      res.status(403).json({ error: 'অ্যাকাউন্টটি স্থগিত করা হয়েছে।' });
-      return;
-    }
-    const token = signToken({ sub: user.id, email: user.email, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 * 7 });
-    res.json({ token, user: sanitizeUser(user) });
-  });
-
   app.get('/api/me', requireAuth, (req: AuthedRequest, res) => {
     const user = req.user!;
     const today = bdDateString(0);
-    const utcToday = new Date().toISOString().slice(0, 10);
     const todayEarnedCents = coinLedger
-      .filter((l) => l.userId === user.id && l.amountCents > 0 && l.createdAt.slice(0, 10) === utcToday)
+      .filter((l) => l.userId === user.id && l.amountCents > 0 && new Date(Date.parse(l.createdAt) + 6 * 3600_000).toISOString().slice(0, 10) === today)
       .reduce((acc, l) => acc + l.amountCents, 0);
     const myTrees = Array.from(trees.values()).filter((t) => t.userId === user.id);
     const rank = Array.from(users.values()).filter((u) => !u.isBanned && u.coinCents > user.coinCents).length + 1;
@@ -806,7 +674,7 @@ async function start() {
     });
   });
 
-  app.post('/api/checkin', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/checkin', requireAuth, requireVerifiedEmail, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const ip = clientIp(req);
     if (!checkRateLimit(`checkin:${user.id}`, 10, 60)) {
@@ -827,7 +695,7 @@ async function start() {
     user.checkinStreak = user.lastCheckinDate === yesterday ? user.checkinStreak + 1 : 1;
     user.lastCheckinDate = today;
     appendCoinLedger(user, 'checkin', settings.dailyCheckinCoinCents, `checkin:${user.id}:${today}`, 'ডেইলি চেক-ইন পুরস্কার', 'checkin', today);
-    res.json({ reward: centsToNum(settings.dailyCheckinCoinCents), streak: user.checkinStreak, user: sanitizeUser(user) });
+    res.json({ reward: centsToNum(settings.dailyCheckinCoinCents), rewardCents: settings.dailyCheckinCoinCents, bdDate: today, streak: user.checkinStreak, user: sanitizeUser(user) });
   });
 
   app.get('/api/quiz/next', requireAuth, (req: AuthedRequest, res) => {
@@ -852,7 +720,7 @@ async function start() {
     });
   });
 
-  app.post('/api/quiz/answer', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/quiz/answer', requireAuth, requireVerifiedEmail, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const ip = clientIp(req);
     if (!checkRateLimit(`quiz:${user.id}`, 30, 60)) {
@@ -888,7 +756,7 @@ async function start() {
     res.json({ isCorrect, correctIndex: q.correctIndex, explanation: q.explanation, reward: centsToNum(rewardCents), user: sanitizeUser(user) });
   });
 
-  app.post('/api/scratch/claim', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/scratch/claim', requireAuth, requireVerifiedEmail, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const ip = clientIp(req);
     if (!checkRateLimit(`scratch:${user.id}`, 10, 60)) {
@@ -907,11 +775,11 @@ async function start() {
       res.status(409).json({ error: 'আজকের স্ক্র্যাচ কার্ড ইতিমধ্যেই ব্যবহার হয়েছে।', reward: centsToNum(existing.rewardCents) });
       return;
     }
-    const rewardCents = secureScratchRewardCents();
+    const rewardCents = secureScratchRewardCents(settings.scratchMinCoinCents, settings.scratchMaxCoinCents);
     const id = crypto.randomUUID();
     scratchCards.set(key, { id, userId: user.id, bdDate: today, rewardCents, claimedAt: new Date().toISOString() });
     appendCoinLedger(user, 'scratch_reward', rewardCents, `scratch:${user.id}:${today}`, 'লাকি স্ক্র্যাচ কার্ড পুরস্কার', 'scratch', id);
-    res.json({ reward: centsToNum(rewardCents), user: sanitizeUser(user) });
+    res.json({ reward: centsToNum(rewardCents), rewardCents, bdDate: today, user: sanitizeUser(user) });
   });
 
   app.get('/api/trees', requireAuth, (req: AuthedRequest, res) => {
@@ -937,7 +805,7 @@ async function start() {
     res.json({ trees: list });
   });
 
-  app.post('/api/trees/plant', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/trees/plant', requireAuth, requireVerifiedEmail, (req: AuthedRequest, res) => {
     const user = req.user!;
     const speciesId = String(req.body?.speciesId || '');
     const sp = treeSpecies.find((s) => s.id === speciesId);
@@ -972,7 +840,7 @@ async function start() {
     res.status(201).json({ treeId: id, user: sanitizeUser(user) });
   });
 
-  app.post('/api/trees/:id/water', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/trees/:id/water', requireAuth, requireVerifiedEmail, (req: AuthedRequest, res) => {
     const user = req.user!;
     const tree = trees.get(String(req.params.id));
     if (!tree || tree.userId !== user.id) {
@@ -995,7 +863,7 @@ async function start() {
     res.json({ growthPct: tree.growthPct, status: tree.status, user: sanitizeUser(user) });
   });
 
-  app.post('/api/trees/:id/harvest', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/trees/:id/harvest', requireAuth, requireVerifiedEmail, (req: AuthedRequest, res) => {
     const user = req.user!;
     const tree = trees.get(String(req.params.id));
     if (!tree || tree.userId !== user.id) {
@@ -1057,7 +925,7 @@ async function start() {
     });
   });
 
-  app.post('/api/wallet/recharge', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/wallet/recharge', requireAuth, requireVerifiedEmail, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const ip = clientIp(req);
     const turnstile = await verifyTurnstile(req.body?.turnstileToken, ip, user.id);
@@ -1104,7 +972,7 @@ async function start() {
     res.status(201).json({ id, status: 'pending', user: sanitizeUser(user) });
   });
 
-  app.post('/api/wallet/donate', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/wallet/donate', requireAuth, requireVerifiedEmail, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const ip = clientIp(req);
     const turnstile = await verifyTurnstile(req.body?.turnstileToken, ip, user.id);
@@ -1164,9 +1032,9 @@ async function start() {
       minRechargeBdt: settings.minRechargeBdt,
       currentMonth: monthKey(),
       readiness: {
-        googleSignInConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
+        firebaseAuthConfigured: Boolean(getFirebaseProjectId()),
         turnstileConfigured: Boolean(process.env.TURNSTILE_SECRET_KEY),
-        jwtConfigured: Boolean(process.env.JWT_SECRET),
+        adminEmailConfigured: Boolean((process.env.ADMIN_EMAIL || process.env.ADMIN_EMAILS || '').trim()),
         database: 'node-preview-memory (deploy /worker for D1)',
         storage: 'node-preview-memory (deploy /worker for R2)',
       },
@@ -1191,10 +1059,105 @@ async function start() {
       target.isBanned = req.body.isBanned;
       target.banReason = String(req.body.banReason || '').slice(0, 200);
     }
-    if (req.body?.role === 'user' || req.body?.role === 'admin') {
-      target.role = req.body.role;
-    }
     res.json({ user: sanitizeUser(target) });
+  });
+
+  app.get('/api/admin/ledger', requireAuth, requireAdmin, (req, res) => {
+    const filterUserId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    const rawLimit = Number(req.query.limit || 100);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 250) : 100;
+    const filtered = filterUserId ? coinLedger.filter((l) => l.userId === filterUserId) : coinLedger;
+    const sumLedgerCents = filtered.reduce((acc, l) => acc + l.amountCents, 0);
+    const sumUserCoinsCents = filterUserId
+      ? users.get(filterUserId)?.coinCents || 0
+      : Array.from(users.values()).reduce((acc, u) => acc + u.coinCents, 0);
+
+    res.json({
+      summary: {
+        totalEntries: filtered.length,
+        sumLedgerCents,
+        sumUserCoinsCents,
+        driftCents: sumUserCoinsCents - sumLedgerCents,
+        bdToday: bdDateString(0),
+        filterUserId: filterUserId || null,
+      },
+      entries: filtered.slice(0, limit).map((l) => {
+        const u = users.get(l.userId);
+        return {
+          id: l.id,
+          userId: l.userId,
+          userName: u?.name || 'Unknown',
+          userEmail: u?.email || '',
+          entryType: l.entryType,
+          amountCents: l.amountCents,
+          amount: centsToNum(l.amountCents),
+          balanceAfterCents: l.balanceAfterCents,
+          balanceAfter: centsToNum(l.balanceAfterCents),
+          idempotencyKey: l.idempotencyKey,
+          note: l.note,
+          createdAt: l.createdAt,
+        };
+      }),
+    });
+  });
+
+  app.get('/api/admin/settings', requireAuth, requireAdmin, (_req, res) => {
+    res.json({
+      dailyCheckinCoinCents: settings.dailyCheckinCoinCents,
+      quizRewardCoinCents: settings.quizRewardCoinCents,
+      quizDailyLimit: settings.quizDailyLimit,
+      scratchMinCoinCents: settings.scratchMinCoinCents,
+      scratchMaxCoinCents: settings.scratchMaxCoinCents,
+      coinsPerBdt: settings.coinsPerBdt,
+      minRechargeBdt: settings.minRechargeBdt,
+      bdToday: bdDateString(0),
+    });
+  });
+
+  app.patch('/api/admin/settings', requireAuth, requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const parseBound = (val: unknown, fallback: number, min: number, max: number, label: string) => {
+      if (val === undefined) return { ok: true as const, value: fallback };
+      const n = Number(val);
+      if (!Number.isInteger(n) || n < min || n > max) {
+        return { ok: false as const, error: `${label} অবশ্যই ${min} থেকে ${max} এর মধ্যে পূর্ণসংখ্যা হতে হবে।` };
+      }
+      return { ok: true as const, value: n };
+    };
+    const pDaily = parseBound(body.dailyCheckinCoinCents, settings.dailyCheckinCoinCents, 1, 10000, 'ডেইলি চেক-ইন একক');
+    const pQuiz = parseBound(body.quizRewardCoinCents, settings.quizRewardCoinCents, 1, 10000, 'কুইজ পুরস্কার একক');
+    const pQuizLimit = parseBound(body.quizDailyLimit, settings.quizDailyLimit, 1, 500, 'দৈনিক কুইজ লিমিট');
+    const pScratchMin = parseBound(body.scratchMinCoinCents, settings.scratchMinCoinCents, 1, 10000, 'স্ক্র্যাচ সর্বনিম্ন একক');
+    const pScratchMax = parseBound(body.scratchMaxCoinCents, settings.scratchMaxCoinCents, 1, 50000, 'স্ক্র্যাচ সর্বোচ্চ একক');
+    const pRate = parseBound(body.coinsPerBdt, settings.coinsPerBdt, 1, 100000, 'প্রতি ৳১ কয়েন হার');
+    const pMinRech = parseBound(body.minRechargeBdt, settings.minRechargeBdt, 1, 10000, 'ন্যূনতম রিচার্জ (৳)');
+    for (const p of [pDaily, pQuiz, pQuizLimit, pScratchMin, pScratchMax, pRate, pMinRech]) {
+      if (!p.ok) {
+        res.status(400).json({ error: p.error });
+        return;
+      }
+    }
+    if (pScratchMin.value > pScratchMax.value) {
+      res.status(400).json({ error: 'স্ক্র্যাচ সর্বনিম্ন একক সর্বোচ্চ এককের চেয়ে বেশি হতে পারবে না।' });
+      return;
+    }
+    settings.dailyCheckinCoinCents = pDaily.value;
+    settings.quizRewardCoinCents = pQuiz.value;
+    settings.quizDailyLimit = pQuizLimit.value;
+    settings.scratchMinCoinCents = pScratchMin.value;
+    settings.scratchMaxCoinCents = pScratchMax.value;
+    settings.coinsPerBdt = pRate.value;
+    settings.minRechargeBdt = pMinRech.value;
+    res.json({
+      dailyCheckinCoinCents: settings.dailyCheckinCoinCents,
+      quizRewardCoinCents: settings.quizRewardCoinCents,
+      quizDailyLimit: settings.quizDailyLimit,
+      scratchMinCoinCents: settings.scratchMinCoinCents,
+      scratchMaxCoinCents: settings.scratchMaxCoinCents,
+      coinsPerBdt: settings.coinsPerBdt,
+      minRechargeBdt: settings.minRechargeBdt,
+      bdToday: bdDateString(0),
+    });
   });
 
   app.get('/api/admin/redemptions', requireAuth, requireAdmin, (_req, res) => {
@@ -1324,7 +1287,6 @@ async function start() {
     res.json({ ok: true });
   });
 
-  // Unknown API route returns JSON 404
   app.all(/^\/api\/.*/, (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
   });

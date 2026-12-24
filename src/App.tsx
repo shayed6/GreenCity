@@ -5,8 +5,17 @@ import {
   Droplets, MapPin, Play, CheckCircle2, ArrowUpRight,
   Plus, Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Upload
 } from 'lucide-react';
-import { apiRequest, setAuthToken, uploadTreePhoto } from './lib/api';
-import { getPlatform, resolveMediaUrl } from './lib/platform';
+import { apiRequest, fetchAppConfig, getApiFallbackUrl, resolveActiveMediaUrl, uploadTreePhoto } from './lib/api';
+import {
+  firebaseLogout,
+  friendlyFirebaseError,
+  getFirebaseAuth,
+  isFirebaseClientConfigured,
+  onAuthStateChanged,
+  refreshFirebaseUser,
+  resendVerificationEmail,
+} from './lib/firebase';
+import { getPlatform } from './lib/platform';
 import { AuthGate } from './components/AuthGate';
 import { AdminPanel } from './components/AdminPanel';
 import { TurnstileWidget } from './components/TurnstileWidget';
@@ -38,8 +47,12 @@ const splitCoins = (n: number) => {
 
 function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [apiFallbackUrl, setApiFallbackUrl] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(isFirebaseClientConfigured);
+  const [authSyncError, setAuthSyncError] = useState<string>('');
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [page, setPage] = useState<Page>('home');
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState('');
@@ -53,41 +66,145 @@ function App() {
   }, []);
 
   const handleTurnstile = useCallback((t: string | null) => setTurnstileToken(t), []);
+  const bumpTurnstile = useCallback(() => {
+    setTurnstileToken(null);
+    setTurnstileTick((n) => n + 1);
+  }, []);
 
-  useEffect(() => {
-    apiRequest<AppConfig>('/api/config')
-      .then(setConfig)
-      .catch(() => notify('সার্ভার কনফিগারেশন লোড করা যায়নি'));
+  const loadConfig = useCallback(async () => {
+    try {
+      const cfg = await fetchAppConfig<AppConfig>();
+      setConfig(cfg);
+      setApiFallbackUrl(getApiFallbackUrl());
+    } catch {
+      notify('সার্ভার কনফিগারেশন লোড করা যায়নি');
+    }
   }, [notify]);
 
-  const refreshMe = useCallback(async () => {
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
+
+  const refreshMe = useCallback(async (throwOnError = false) => {
     try {
       const data = await apiRequest<{ user: UserProfile; summary: DashboardSummary }>('/api/me');
       setUser(data.user);
       setSummary(data.summary);
-    } catch {
-      // ignore if logged out
+      setAuthSyncError('');
+      return data.user;
+    } catch (e) {
+      if (throwOnError) throw e;
+      return null;
     }
   }, []);
 
-  const handleAuthenticated = useCallback(async (loggedInUser: UserProfile) => {
-    setUser(loggedInUser);
-    setPage('home');
-    await refreshMe();
+  const refreshMeVoid = useCallback(async () => {
+    await refreshMe(false);
   }, [refreshMe]);
 
-  const logout = () => {
-    setAuthToken(null);
+  useEffect(() => {
+    const auth = getFirebaseAuth();
+    if (!auth) {
+      setAuthChecking(false);
+      setUser(null);
+      setSummary(null);
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setUser(null);
+        setSummary(null);
+        setAuthSyncError('');
+        setAuthChecking(false);
+        return;
+      }
+      setAuthChecking(true);
+      try {
+        await fbUser.getIdToken();
+        await refreshMe(true);
+        bumpTurnstile();
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'সার্ভারের সাথে অ্যাকাউন্ট সিঙ্ক করা যায়নি।';
+        setUser(null);
+        setSummary(null);
+        setAuthSyncError(msg);
+        notify(msg);
+      } finally {
+        setAuthChecking(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [refreshMe, bumpTurnstile, notify]);
+
+  const logout = useCallback(async () => {
+    try {
+      await firebaseLogout();
+    } catch (e) {
+      notify(friendlyFirebaseError(e));
+    }
     setUser(null);
     setSummary(null);
+    setAuthSyncError('');
     setPage('home');
     notify('সফলভাবে লগআউট হয়েছে');
-  };
+  }, [notify]);
+
+  const handleResendVerification = useCallback(async () => {
+    setVerifyBusy(true);
+    try {
+      await resendVerificationEmail();
+      notify('ভেরিফিকেশন ইমেইল পাঠানো হয়েছে। ইনবক্স ও স্প্যাম ফোল্ডার দেখুন।');
+    } catch (e) {
+      notify(friendlyFirebaseError(e));
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [notify]);
+
+  const handleRefreshVerification = useCallback(async () => {
+    setVerifyBusy(true);
+    try {
+      const refreshed = await refreshFirebaseUser();
+      const updated = await refreshMe(true);
+      if (refreshed?.emailVerified || updated?.emailVerified) {
+        notify('ইমেইল ভেরিফাই সফল হয়েছে! এখন কয়েন ও রিওয়ার্ড পাবেন।');
+      } else {
+        notify('ইমেইল এখনো ভেরিফাই হয়নি। ইমেইলের লিংকে ক্লিক করে আবার চেষ্টা করুন।');
+      }
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'ভেরিফিকেশন স্ট্যাটাস যাচাই ব্যর্থ হয়েছে');
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [refreshMe, notify]);
+
+  if (authChecking) {
+    return (
+      <div className="auth-shell">
+        <div className="panel auth-loading">
+          <div className="brand-mark"><Leaf size={23} /></div>
+          <h3>অ্যাকাউন্ট যাচাই হচ্ছে…</h3>
+          <p className="muted">Firebase Authentication টোকেন সার্ভারের সাথে মেলানো হচ্ছে।</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!user) {
     return (
       <>
-        <AuthGate config={config} onAuthenticated={handleAuthenticated} />
+        {authSyncError && (
+          <div className="auth-sync-bar">
+            <span>{authSyncError}</span>
+            <div className="auth-sync-actions">
+              <button className="table-btn ok" onClick={() => refreshMe(true).catch((e) => setAuthSyncError(e instanceof Error ? e.message : 'সিঙ্ক ব্যর্থ'))}>আবার চেষ্টা</button>
+              <button className="table-btn danger" onClick={() => void logout()}>লগআউট</button>
+            </div>
+          </div>
+        )}
+        <AuthGate config={config} apiFallbackUrl={apiFallbackUrl} notify={notify} />
         {toast && <div className="toast"><CheckCircle2 size={17} />{toast}</div>}
       </>
     );
@@ -109,10 +226,11 @@ function App() {
         body: JSON.stringify({ turnstileToken }),
       });
       setUser(res.user);
-      setTurnstileTick((n) => n + 1);
+      bumpTurnstile();
       notify(`চেক-ইন সম্পন্ন! +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
       await refreshMe();
     } catch (e) {
+      bumpTurnstile();
       notify(e instanceof Error ? e.message : 'চেক-ইন ব্যর্থ');
     }
   };
@@ -167,12 +285,31 @@ function App() {
           </div>
         </header>
         <div className="content">
+          {!user.emailVerified && (
+            <div className="verify-banner">
+              <div>
+                <strong>ইমেইল ভেরিফাই বাকি আছে ({user.email})</strong>
+                <p>কয়েন আয়, চেক-ইন, কুইজ, স্ক্র্যাচ, গাছ লাগানো ও ওয়ালেট লেনদেন চালু করতে আগে আপনার ইমেইল ভেরিফাই করুন।</p>
+              </div>
+              <div className="verify-actions">
+                <button className="table-btn ok" disabled={verifyBusy} onClick={() => void handleRefreshVerification()}>
+                  ভেরিফাই হয়ে গেছে, রিফ্রেশ করুন
+                </button>
+                <button className="table-btn" disabled={verifyBusy} onClick={() => void handleResendVerification()}>
+                  আবার লিংক পাঠান
+                </button>
+              </div>
+            </div>
+          )}
           {page === 'home' && (
             <Home
               user={user}
               summary={summary}
+              config={config}
               onCheck={handleCheckIn}
               go={go}
+              onTurnstile={handleTurnstile}
+              turnstileTick={turnstileTick}
             />
           )}
           {page === 'quiz' && (
@@ -180,9 +317,9 @@ function App() {
               turnstileToken={turnstileToken}
               onTurnstile={handleTurnstile}
               turnstileTick={turnstileTick}
-              onBumpTurnstile={() => setTurnstileTick((n) => n + 1)}
+              onBumpTurnstile={bumpTurnstile}
               notify={notify}
-              onRefreshMe={refreshMe}
+              onRefreshMe={refreshMeVoid}
             />
           )}
           {page === 'scratch' && (
@@ -191,16 +328,16 @@ function App() {
               turnstileToken={turnstileToken}
               onTurnstile={handleTurnstile}
               turnstileTick={turnstileTick}
-              onBumpTurnstile={() => setTurnstileTick((n) => n + 1)}
+              onBumpTurnstile={bumpTurnstile}
               notify={notify}
-              onRefreshMe={refreshMe}
+              onRefreshMe={refreshMeVoid}
             />
           )}
           {page === 'trees' && (
             <Trees
               user={user}
               notify={notify}
-              onRefreshMe={refreshMe}
+              onRefreshMe={refreshMeVoid}
             />
           )}
           {page === 'wallet' && (
@@ -209,16 +346,16 @@ function App() {
               turnstileToken={turnstileToken}
               onTurnstile={handleTurnstile}
               turnstileTick={turnstileTick}
-              onBumpTurnstile={() => setTurnstileTick((n) => n + 1)}
+              onBumpTurnstile={bumpTurnstile}
               notify={notify}
-              onRefreshMe={refreshMe}
+              onRefreshMe={refreshMeVoid}
             />
           )}
           {page === 'tv' && <TV tab={tab} setTab={setTab} />}
           {page === 'leaderboard' && <Leaderboard currentUserId={user.id} />}
           {page === 'missions' && <Missions user={user} summary={summary} />}
           {page === 'profile' && <Profile user={user} summary={summary} config={config} onLogout={logout} notify={notify} />}
-          {page === 'admin' && user.role === 'admin' && <AdminPanel notify={notify} onRefreshMe={refreshMe} />}
+          {page === 'admin' && user.role === 'admin' && <AdminPanel notify={notify} onRefreshMe={refreshMeVoid} onConfigUpdated={loadConfig} />}
         </div>
         <footer className="footer">
           © 2026 GreenCity <span>•</span> Platform: {getPlatform()} <span>•</span> Grow a greener future
@@ -251,7 +388,17 @@ function PageHead({ tag, title, desc, action }: { tag: string; title: string; de
   );
 }
 
-function Home({ user, summary, onCheck, go }: { user: UserProfile; summary: DashboardSummary | null; onCheck: () => void; go: (p: Page) => void }) {
+function Home({
+  user, summary, config, onCheck, go, onTurnstile, turnstileTick,
+}: {
+  user: UserProfile;
+  summary: DashboardSummary | null;
+  config: AppConfig | null;
+  onCheck: () => void;
+  go: (p: Page) => void;
+  onTurnstile: (t: string | null) => void;
+  turnstileTick: number;
+}) {
   const coinParts = splitCoins(user.coinBalance);
   const checked = Boolean(summary?.checkedInToday);
   return (
@@ -275,7 +422,7 @@ function Home({ user, summary, onCheck, go }: { user: UserProfile; summary: Dash
           <div className="hero-ring ring1" />
           <div className="hero-ring ring2" />
           <div className="hero-tree">🌳</div>
-          <div className="float-chip chip-one"><Sprout size={16} /> +০.২৫ <small>আজকের চেক-ইন</small></div>
+          <div className="float-chip chip-one"><Sprout size={16} /> +{bn(config?.dailyCheckinCoin ?? 0.25)} <small>আজকের চেক-ইন</small></div>
           <div className="float-chip chip-two"><Leaf size={16} /> Green Impact <small>আপনার অবদান</small></div>
           <div className="hill hill-back" />
           <div className="hill hill-front" />
@@ -308,11 +455,16 @@ function Home({ user, summary, onCheck, go }: { user: UserProfile; summary: Dash
         <button className="text-link" onClick={() => go('missions')}>সব দেখুন <ChevronRight size={16} /></button>
       </div>
       <section className="activity-grid">
-        <Activity icon={<CalendarCheck />} tint="mint" title="ডেইলি চেক-ইন" sub="প্রতিদিন উপস্থিতি দিন" reward="০.২৫ কয়েন" button={checked ? 'আজ সম্পন্ন' : 'চেক-ইন করুন'} done={checked} onClick={onCheck} />
-        <Activity icon={<CircleHelp />} tint="purple" title="দৈনিক কুইজ" sub="জ্ঞান বাড়ান, কয়েন জিতুন" reward="০.৫০ / সঠিক উত্তর" button="কুইজ খেলুন" onClick={() => go('quiz')} />
+        <Activity icon={<CalendarCheck />} tint="mint" title="ডেইলি চেক-ইন" sub="বাংলাদেশ সময় দিনে ১ বার" reward={`${bn(config?.dailyCheckinCoin ?? 0.25)} কয়েন`} button={checked ? 'আজ সম্পন্ন' : 'চেক-ইন করুন'} done={checked} onClick={onCheck} />
+        <Activity icon={<CircleHelp />} tint="purple" title="দৈনিক কুইজ" sub="জ্ঞান বাড়ান, কয়েন জিতুন" reward={`${bn(config?.quizRewardCoin ?? 0.5)} / সঠিক উত্তর`} button="কুইজ খেলুন" onClick={() => go('quiz')} />
         <Activity icon={<Gift />} tint="peach" title="লাকি স্ক্র্যাচ" sub="আজকের ভাগ্য পরীক্ষা করুন" reward="০.২৫–৫ কয়েন" button={summary?.scratchClaimedToday ? 'আজ সম্পন্ন' : 'স্ক্র্যাচ করুন'} done={summary?.scratchClaimedToday} onClick={() => go('scratch')} />
         <Activity icon={<TreePine />} tint="green" title="ট্রী প্ল্যান্টেশন" sub="ভার্চুয়ালি গাছ বড় করুন" reward="২× পর্যন্ত রিটার্ন" button="শুরু করুন" onClick={() => go('trees')} />
       </section>
+      {!checked && config?.turnstileConfigured && (
+        <div className="mt-12">
+          <TurnstileWidget onToken={onTurnstile} resetSignal={turnstileTick} />
+        </div>
+      )}
       <section className="lower-grid">
         <div className="panel impact-panel">
           <div className="panel-head"><div><span className="eyebrow">YOUR GREEN IMPACT</span><h3>সবুজ অবদান</h3></div><span className="tag">বাস্তব রেকর্ড</span></div>
@@ -666,7 +818,7 @@ function Trees({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: s
       ) : (
         <div className="tree-grid">
           {myTrees.map((t) => {
-            const mediaUrl = resolveMediaUrl(t.photoUrl);
+            const mediaUrl = resolveActiveMediaUrl(t.photoUrl);
             return (
               <div className="tree-card" key={t.id}>
                 <div className="tree-emoji">
@@ -1050,8 +1202,11 @@ function Profile({
         </div>
         <div className="panel profile-settings">
           <h3>অ্যাকাউন্ট ও নিরাপত্তা</h3>
-          <button onClick={() => notify(`Google সংযোগ: ${user.hasGoogleLink ? 'সংযুক্ত' : 'সংযুক্ত নয়'}`)}>
-            Google অ্যাকাউন্ট সংযোগ <span className="tag">{user.hasGoogleLink ? 'সংযুক্ত' : 'ইমেইল লগইন'}</span>
+          <button onClick={() => notify(`ইমেইল ভেরিফিকেশন: ${user.emailVerified ? 'ভেরিফাইড' : 'ভেরিফাই বাকি'}`)}>
+            ইমেইল ভেরিফিকেশন <span className="tag">{user.emailVerified ? 'ভেরিফাইড' : 'বাকি'}</span>
+          </button>
+          <button onClick={() => notify(`সাইন-ইন মাধ্যম: ${user.authProvider === 'google.com' ? 'Google (Firebase)' : 'Email / Password (Firebase)'}`)}>
+            সাইন-ইন মাধ্যম <span className="tag">{user.authProvider === 'google.com' ? 'Google' : 'Email/Password'}</span>
           </button>
           <button onClick={() => notify(`সার্ভার রানটাইম: ${config?.runtime || 'unknown'}`)}>
             ব্যাকএন্ড রানটাইম <span className="tag">{config?.runtime || '...'}</span>

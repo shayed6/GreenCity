@@ -1,12 +1,14 @@
 import type { Env } from './env';
+import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from './firebaseVerify';
 
 interface UserRow {
   id: string;
+  firebase_uid: string;
   email: string;
+  email_verified: number;
   name: string;
   avatar_url: string | null;
-  google_sub: string | null;
-  password_hash: string | null;
+  auth_provider: string;
   role: 'user' | 'admin';
   coin_cents: number;
   bdt_paisa: number;
@@ -18,20 +20,10 @@ interface UserRow {
   created_at: string;
 }
 
-interface JwtPayload {
-  sub: string;
-  email: string;
-  role: 'user' | 'admin';
-  exp: number;
-}
-
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const BD_MOBILE_REGEX = /^01[3-9]\d{8}$/;
 const OPERATORS = new Set(['Grameenphone', 'Robi', 'Banglalink', 'Airtel', 'Teletalk']);
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 function bdDateString(offsetDays = 0): string {
   const now = new Date(Date.now() + 6 * 60 * 60 * 1000 + offsetDays * 86400_000);
@@ -47,100 +39,22 @@ function centsToNum(c: number): number {
   return Math.round(c) / 100;
 }
 
-function b64urlEncode(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function b64urlDecode(str: string): Uint8Array {
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-async function importHmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
-}
-
-async function signJwt(payload: JwtPayload, secret: string): Promise<string> {
-  const header = b64urlEncode(encoder.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
-  const body = b64urlEncode(encoder.encode(JSON.stringify(payload)));
-  const key = await importHmacKey(secret);
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`${header}.${body}`)));
-  return `${header}.${body}.${b64urlEncode(sig)}`;
-}
-
-async function verifyJwt(token: string, secret: string): Promise<JwtPayload | null> {
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  try {
-    const key = await importHmacKey(secret);
-    const sigBytes = b64urlDecode(parts[2]);
-    const valid = await crypto.subtle.verify(
-      'HMAC',
-      key,
-      sigBytes.buffer.slice(sigBytes.byteOffset, sigBytes.byteOffset + sigBytes.byteLength) as ArrayBuffer,
-      encoder.encode(`${parts[0]}.${parts[1]}`)
-    );
-    if (!valid) return null;
-    const payload = JSON.parse(decoder.decode(b64urlDecode(parts[1]))) as JwtPayload;
-    if (!payload.sub || typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) return null;
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
-async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const derived = new Uint8Array(
-    await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100_000, hash: 'SHA-256' }, keyMaterial, 256)
-  );
-  return `pbkdf2:${b64urlEncode(salt)}:${b64urlEncode(derived)}`;
-}
-
-async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const parts = stored.split(':');
-  if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false;
-  try {
-    const salt = b64urlDecode(parts[1]);
-    const expected = b64urlDecode(parts[2]);
-    const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-    const derived = new Uint8Array(
-      await crypto.subtle.deriveBits(
-        {
-          name: 'PBKDF2',
-          salt: salt.buffer.slice(salt.byteOffset, salt.byteOffset + salt.byteLength) as ArrayBuffer,
-          iterations: 100_000,
-          hash: 'SHA-256',
-        },
-        keyMaterial,
-        256
-      )
-    );
-    if (derived.length !== expected.length) return false;
-    let diff = 0;
-    for (let i = 0; i < derived.length; i++) diff |= derived[i] ^ expected[i];
-    return diff === 0;
-  } catch {
-    return false;
-  }
-}
-
-function secureScratchRewardCents(): number {
+function secureScratchRewardCents(minCents = 25, maxCents = 500): number {
+  const safeMin = Math.max(1, Math.floor(minCents));
+  const safeMax = Math.max(safeMin, Math.floor(maxCents));
   const arr = new Uint32Array(1);
   crypto.getRandomValues(arr);
-  const r = arr[0] % 1000;
-  if (r < 450) return 25;
-  if (r < 720) return 50;
-  if (r < 870) return 75;
-  if (r < 945) return 100;
-  if (r < 985) return 200;
-  return 500;
+  if (safeMin === 25 && safeMax === 500) {
+    const r = arr[0] % 1000;
+    if (r < 450) return 25;
+    if (r < 720) return 50;
+    if (r < 870) return 75;
+    if (r < 945) return 100;
+    if (r < 985) return 200;
+    return 500;
+  }
+  const span = safeMax - safeMin + 1;
+  return safeMin + (arr[0] % span);
 }
 
 function getCorsHeaders(req: Request, env: Env): Record<string, string> {
@@ -191,20 +105,33 @@ function clientIp(req: Request): string {
   return req.headers.get('CF-Connecting-IP') || req.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
 }
 
+function isListedAdmin(env: Env, email: string): boolean {
+  const list = [env.ADMIN_EMAIL || '', env.ADMIN_EMAILS || '']
+    .join(',')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(email.trim().toLowerCase());
+}
+
 function sanitizeUser(u: UserRow) {
   return {
     id: u.id,
+    firebaseUid: u.firebase_uid,
     email: u.email,
+    emailVerified: u.email_verified === 1,
     name: u.name,
     avatarUrl: u.avatar_url,
+    authProvider: u.auth_provider,
     role: u.role,
+    coinCents: u.coin_cents,
+    bdtPaisa: u.bdt_paisa,
     coinBalance: centsToNum(u.coin_cents),
     bdtBalance: centsToNum(u.bdt_paisa),
     checkinStreak: u.checkin_streak,
     lastCheckinDate: u.last_checkin_date,
     quizCorrectTotal: u.quiz_correct_total,
     isBanned: u.is_banned === 1,
-    hasGoogleLink: Boolean(u.google_sub),
     createdAt: u.created_at,
   };
 }
@@ -217,7 +144,9 @@ async function getSettingInt(env: Env, key: string, fallback: number): Promise<n
 
 async function checkRateLimit(env: Env, key: string, maxRequests: number, windowSec: number): Promise<boolean> {
   const nowSec = Math.floor(Date.now() / 1000);
-  const existing = await env.DB.prepare('SELECT count, window_start FROM rate_limits WHERE key = ?').bind(key).first<{ count: number; window_start: number }>();
+  const existing = await env.DB.prepare('SELECT count, window_start FROM rate_limits WHERE key = ?')
+    .bind(key)
+    .first<{ count: number; window_start: number }>();
   if (!existing || nowSec - existing.window_start >= windowSec) {
     await env.DB.prepare(
       'INSERT INTO rate_limits (key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start'
@@ -246,7 +175,7 @@ async function verifyTurnstile(env: Env, token: unknown, ip: string, userId: str
   }
   if (typeof token !== 'string' || token.length < 10) {
     await logFraud(env, userId, 'turnstile_missing', 'medium', ip, 'Missing Turnstile token on protected action');
-    return { ok: false, error: 'Turnstile verification token is required.', status: 403 };
+    return { ok: false, error: 'Turnstile যাচাইকরণ সম্পন্ন করুন।', status: 403 };
   }
   const form = new URLSearchParams();
   form.set('secret', env.TURNSTILE_SECRET_KEY);
@@ -256,53 +185,74 @@ async function verifyTurnstile(env: Env, token: unknown, ip: string, userId: str
   const data = (await res.json()) as { success?: boolean; 'error-codes'?: string[] };
   if (!data.success) {
     await logFraud(env, userId, 'turnstile_failed', 'high', ip, `Codes: ${(data['error-codes'] || []).join(',')}`);
-    return { ok: false, error: 'Turnstile verification failed.', status: 403 };
+    return { ok: false, error: 'Turnstile যাচাইকরণ ব্যর্থ হয়েছে।', status: 403 };
   }
   return { ok: true };
 }
 
-async function verifyGoogleIdToken(idToken: string, expectedClientId: string): Promise<{ sub: string; email: string; name: string; picture?: string } | null> {
-  const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  const data = (await res.json()) as {
-    sub?: string;
-    email?: string;
-    email_verified?: string | boolean;
-    aud?: string;
-    exp?: string;
-    name?: string;
-    picture?: string;
-  };
-  if (
-    !data.sub ||
-    !data.email ||
-    data.aud !== expectedClientId ||
-    (data.email_verified !== 'true' && data.email_verified !== true) ||
-    Number(data.exp || 0) < Math.floor(Date.now() / 1000)
-  ) {
-    return null;
+async function upsertFirebaseUser(env: Env, fb: VerifiedFirebaseUser): Promise<UserRow> {
+  // Admin role strictly requires BOTH server ADMIN_EMAIL match AND Firebase email_verified === true
+  const verifiedRole: 'user' | 'admin' = fb.emailVerified && isListedAdmin(env, fb.email) ? 'admin' : 'user';
+  const verifiedInt = fb.emailVerified ? 1 : 0;
+
+  let user = await env.DB.prepare('SELECT * FROM users WHERE firebase_uid = ? OR email = ?').bind(fb.uid, fb.email).first<UserRow>();
+  if (!user) {
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      'INSERT INTO users (id, firebase_uid, email, email_verified, name, avatar_url, auth_provider, role, coin_cents, bdt_paisa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)'
+    )
+      .bind(id, fb.uid, fb.email, verifiedInt, fb.name, fb.picture, fb.provider, verifiedRole)
+      .run();
+    user = (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<UserRow>())!;
+    return user;
   }
-  return { sub: data.sub, email: data.email.toLowerCase(), name: data.name || data.email.split('@')[0], picture: data.picture };
-}
 
-function isListedAdmin(env: Env, email: string): boolean {
-  const list = (env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  return list.includes(email.toLowerCase());
-}
-
-async function getAuthUser(req: Request, env: Env): Promise<UserRow | null> {
-  if (!env.JWT_SECRET) return null;
-  const auth = req.headers.get('Authorization') || '';
-  if (!auth.startsWith('Bearer ')) return null;
-  const payload = await verifyJwt(auth.slice(7), env.JWT_SECRET);
-  if (!payload) return null;
-  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(payload.sub).first<UserRow>();
-  if (!user || user.is_banned === 1) return null;
+  if (
+    user.firebase_uid !== fb.uid ||
+    user.email_verified !== verifiedInt ||
+    user.role !== verifiedRole ||
+    user.auth_provider !== fb.provider ||
+    (fb.picture && user.avatar_url !== fb.picture)
+  ) {
+    await env.DB.prepare(
+      'UPDATE users SET firebase_uid = ?, email_verified = ?, name = COALESCE(NULLIF(?, ""), name), avatar_url = COALESCE(?, avatar_url), auth_provider = ?, role = ?, updated_at = datetime("now") WHERE id = ?'
+    )
+      .bind(fb.uid, verifiedInt, fb.name, fb.picture, fb.provider, verifiedRole, user.id)
+      .run();
+    user = (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>())!;
+  }
   return user;
+}
+
+async function getAuthUser(req: Request, env: Env): Promise<{ user: UserRow | null; error?: string; status?: number }> {
+  if (!env.FIREBASE_PROJECT_ID) {
+    return { user: null, error: 'FIREBASE_PROJECT_ID is not configured on the Worker.', status: 503 };
+  }
+  const auth = req.headers.get('Authorization') || '';
+  if (!auth.startsWith('Bearer ')) {
+    return { user: null, error: 'Firebase Authentication required.', status: 401 };
+  }
+  const idToken = auth.slice(7).trim();
+  const fb = await verifyFirebaseIdToken(idToken, env.FIREBASE_PROJECT_ID);
+  if (!fb) {
+    return { user: null, error: 'Invalid or expired Firebase ID token.', status: 401 };
+  }
+  const user = await upsertFirebaseUser(env, fb);
+  if (user.is_banned === 1) {
+    return { user: null, error: 'অ্যাকাউন্টটি স্থগিত করা হয়েছে।', status: 403 };
+  }
+  return { user };
+}
+
+function requireVerifiedEmail(user: UserRow, cors: Record<string, string>): Response | null {
+  if (user.email_verified !== 1) {
+    return json(
+      { error: 'কয়েন অর্জন বা লেনদেনের আগে আপনার ইমেইল যাচাই (Verify) করুন।', code: 'EMAIL_NOT_VERIFIED' },
+      403,
+      cors
+    );
+  }
+  return null;
 }
 
 async function readJson<T = Record<string, unknown>>(req: Request): Promise<T | null> {
@@ -327,18 +277,21 @@ export default {
       if (path === '/api/config' && req.method === 'GET') {
         const coinsPerBdt = await getSettingInt(env, 'coins_per_bdt', Number(env.DEFAULT_COINS_PER_BDT || 100));
         const minRechargeBdt = await getSettingInt(env, 'min_recharge_bdt', Number(env.MIN_RECHARGE_BDT || 20));
-        const adminRow = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first<{ c: number }>();
+        const dailyCheckinCoinCents = await getSettingInt(env, 'daily_checkin_coin_cents', Number(env.DAILY_CHECKIN_COIN_CENTS || 25));
+        const quizRewardCoinCents = await getSettingInt(env, 'quiz_reward_coin_cents', Number(env.QUIZ_REWARD_COIN_CENTS || 50));
         return json(
           {
             runtime: 'cloudflare-worker',
             database: 'cloudflare-d1',
             storage: 'cloudflare-r2',
-            googleSignInConfigured: Boolean(env.GOOGLE_CLIENT_ID),
+            firebaseAuthConfigured: Boolean(env.FIREBASE_PROJECT_ID),
             turnstileConfigured: Boolean(env.TURNSTILE_SECRET_KEY),
-            jwtConfigured: Boolean(env.JWT_SECRET),
-            hasAdminAccount: (adminRow?.c || 0) > 0,
+            adminEmailConfigured: Boolean((env.ADMIN_EMAIL || env.ADMIN_EMAILS || '').trim()),
             coinsPerBdt,
             minRechargeBdt,
+            dailyCheckinCoin: centsToNum(dailyCheckinCoinCents),
+            quizRewardCoin: centsToNum(quizRewardCoinCents),
+            bdToday: bdDateString(0),
           },
           200,
           cors
@@ -419,100 +372,6 @@ export default {
         );
       }
 
-      // Auth: Google Sign-In
-      if (path === '/api/auth/google' && req.method === 'POST') {
-        if (!env.GOOGLE_CLIENT_ID || !env.JWT_SECRET) {
-          return json({ error: 'Google Sign-In or JWT_SECRET is not configured on the Worker.' }, 503, cors);
-        }
-        const okRate = await checkRateLimit(env, `auth:${ip}`, 20, 60);
-        if (!okRate) return json({ error: 'Too many requests. Please wait a moment.' }, 429, cors);
-
-        const body = await readJson<{ idToken?: string }>(req);
-        if (!body?.idToken || typeof body.idToken !== 'string') {
-          return json({ error: 'Google idToken is required.' }, 400, cors);
-        }
-        const verified = await verifyGoogleIdToken(body.idToken, env.GOOGLE_CLIENT_ID);
-        if (!verified) {
-          await logFraud(env, null, 'invalid_google_token', 'medium', ip, 'Failed Google ID token verification');
-          return json({ error: 'Invalid or expired Google Sign-In token.' }, 401, cors);
-        }
-
-        let user = await env.DB.prepare('SELECT * FROM users WHERE google_sub = ? OR email = ?').bind(verified.sub, verified.email).first<UserRow>();
-        if (!user) {
-          const id = crypto.randomUUID();
-          const role = isListedAdmin(env, verified.email) ? 'admin' : 'user';
-          await env.DB.prepare(
-            'INSERT INTO users (id, email, name, avatar_url, google_sub, role, coin_cents, bdt_paisa) VALUES (?, ?, ?, ?, ?, ?, 0, 0)'
-          )
-            .bind(id, verified.email, verified.name, verified.picture || null, verified.sub, role)
-            .run();
-          user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<UserRow>();
-        } else if (!user.google_sub) {
-          await env.DB.prepare('UPDATE users SET google_sub = ?, avatar_url = COALESCE(?, avatar_url), updated_at = datetime("now") WHERE id = ?')
-            .bind(verified.sub, verified.picture || null, user.id)
-            .run();
-          user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
-        }
-
-        if (!user || user.is_banned === 1) {
-          return json({ error: 'Account is suspended.' }, 403, cors);
-        }
-
-        const token = await signJwt({ sub: user.id, email: user.email, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 * 7 }, env.JWT_SECRET);
-        return json({ token, user: sanitizeUser(user) }, 200, cors);
-      }
-
-      // Auth: Email + Password register (starts at 0.00 coins)
-      if (path === '/api/auth/register' && req.method === 'POST') {
-        if (!env.JWT_SECRET) return json({ error: 'JWT_SECRET is not configured.' }, 503, cors);
-        const okRate = await checkRateLimit(env, `reg:${ip}`, 10, 60);
-        if (!okRate) return json({ error: 'Too many registration attempts.' }, 429, cors);
-        const body = await readJson<{ email?: string; password?: string; name?: string; claimInitialAdmin?: boolean; turnstileToken?: string }>(req);
-        const email = (body?.email || '').trim().toLowerCase();
-        const password = body?.password || '';
-        const name = (body?.name || '').trim();
-        if (!email.includes('@') || email.length > 160 || password.length < 8 || name.length < 2 || name.length > 80) {
-          return json({ error: 'Valid name, email, and password (min 8 chars) are required.' }, 400, cors);
-        }
-        const turnstile = await verifyTurnstile(env, body?.turnstileToken, ip, null);
-        if (!turnstile.ok) return json({ error: turnstile.error }, turnstile.status || 403, cors);
-
-        const exists = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
-        if (exists) return json({ error: 'Email is already registered.' }, 409, cors);
-
-        const adminCount = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first<{ c: number }>();
-        const role: 'user' | 'admin' =
-          isListedAdmin(env, email) || (body?.claimInitialAdmin === true && (adminCount?.c || 0) === 0 && !(env.ADMIN_EMAILS || '').trim())
-            ? 'admin'
-            : 'user';
-
-        const id = crypto.randomUUID();
-        const passwordHash = await hashPassword(password);
-        await env.DB.prepare('INSERT INTO users (id, email, name, password_hash, role, coin_cents, bdt_paisa) VALUES (?, ?, ?, ?, ?, 0, 0)')
-          .bind(id, email, name, passwordHash, role)
-          .run();
-        const user = (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<UserRow>())!;
-        const token = await signJwt({ sub: user.id, email: user.email, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 * 7 }, env.JWT_SECRET);
-        return json({ token, user: sanitizeUser(user) }, 201, cors);
-      }
-
-      // Auth: Email + Password login
-      if (path === '/api/auth/login' && req.method === 'POST') {
-        if (!env.JWT_SECRET) return json({ error: 'JWT_SECRET is not configured.' }, 503, cors);
-        const okRate = await checkRateLimit(env, `login:${ip}`, 15, 60);
-        if (!okRate) return json({ error: 'Too many login attempts.' }, 429, cors);
-        const body = await readJson<{ email?: string; password?: string }>(req);
-        const email = (body?.email || '').trim().toLowerCase();
-        const password = body?.password || '';
-        const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first<UserRow>();
-        if (!user || !user.password_hash || !(await verifyPassword(password, user.password_hash))) {
-          return json({ error: 'Invalid email or password.' }, 401, cors);
-        }
-        if (user.is_banned === 1) return json({ error: 'Account is suspended.' }, 403, cors);
-        const token = await signJwt({ sub: user.id, email: user.email, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 * 7 }, env.JWT_SECRET);
-        return json({ token, user: sanitizeUser(user) }, 200, cors);
-      }
-
       // R2 media serving (tree photos)
       if (path.startsWith('/api/media/') && req.method === 'GET') {
         const key = path.slice('/api/media/'.length);
@@ -531,17 +390,19 @@ export default {
         });
       }
 
-      // Authenticated routes
-      const user = await getAuthUser(req, env);
-      if (!user) return json({ error: 'Authentication required.' }, 401, cors);
-
+      // Every protected route verifies the Firebase ID token against FIREBASE_PROJECT_ID
+      const authResult = await getAuthUser(req, env);
+      if (!authResult.user) {
+        return json({ error: authResult.error || 'Authentication required.' }, authResult.status || 401, cors);
+      }
+      const user = authResult.user;
       const today = bdDateString(0);
 
       if (path === '/api/me' && req.method === 'GET') {
         const todayEarned = await env.DB.prepare(
-          "SELECT COALESCE(SUM(amount_cents), 0) as s FROM coin_ledger WHERE user_id = ? AND amount_cents > 0 AND substr(created_at, 1, 10) = ?"
+          "SELECT COALESCE(SUM(amount_cents), 0) as s FROM coin_ledger WHERE user_id = ? AND amount_cents > 0 AND substr(datetime(created_at, '+6 hours'), 1, 10) = ?"
         )
-          .bind(user.id, new Date().toISOString().slice(0, 10))
+          .bind(user.id, today)
           .first<{ s: number }>();
         const treeCount = await env.DB.prepare('SELECT COUNT(*) as c FROM trees WHERE user_id = ?').bind(user.id).first<{ c: number }>();
         const growingCount = await env.DB.prepare("SELECT COUNT(*) as c FROM trees WHERE user_id = ? AND status = 'growing'")
@@ -577,8 +438,10 @@ export default {
         );
       }
 
-      // Daily Check-In (Server-validated, idempotent 1/day)
+      // Daily Check-In (verified email + Turnstile + idempotent 1/day)
       if (path === '/api/checkin' && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const okRate = await checkRateLimit(env, `checkin:${user.id}`, 10, 60);
         if (!okRate) return json({ error: 'Too many requests.' }, 429, cors);
         const body = await readJson<{ turnstileToken?: string }>(req);
@@ -594,18 +457,25 @@ export default {
         const newBalance = user.coin_cents + rewardCents;
         const idemKey = `checkin:${user.id}:${today}`;
 
-        await env.DB.batch([
-          env.DB.prepare('UPDATE users SET coin_cents = coin_cents + ?, checkin_streak = ?, last_checkin_date = ?, updated_at = datetime("now") WHERE id = ? AND (last_checkin_date IS NULL OR last_checkin_date != ?)')
-            .bind(rewardCents, newStreak, today, user.id, today),
-          env.DB.prepare(
-            'INSERT INTO coin_ledger (id, user_id, entry_type, amount_cents, balance_after_cents, ref_type, ref_id, idempotency_key, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          ).bind(crypto.randomUUID(), user.id, 'checkin', rewardCents, newBalance, 'checkin', today, idemKey, 'ডেইলি চেক-ইন পুরস্কার'),
-          env.DB.prepare('INSERT INTO activity_logs (id, user_id, activity_type, bd_date, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)')
-            .bind(crypto.randomUUID(), user.id, 'checkin', today, ip, req.headers.get('User-Agent') || ''),
-        ]);
+        try {
+          await env.DB.batch([
+            env.DB.prepare('UPDATE users SET coin_cents = coin_cents + ?, checkin_streak = ?, last_checkin_date = ?, updated_at = datetime("now") WHERE id = ? AND (last_checkin_date IS NULL OR last_checkin_date != ?)')
+              .bind(rewardCents, newStreak, today, user.id, today),
+            env.DB.prepare(
+              'INSERT INTO coin_ledger (id, user_id, entry_type, amount_cents, balance_after_cents, ref_type, ref_id, idempotency_key, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            ).bind(crypto.randomUUID(), user.id, 'checkin', rewardCents, newBalance, 'checkin', today, idemKey, 'ডেইলি চেক-ইন পুরস্কার'),
+            env.DB.prepare('INSERT INTO activity_logs (id, user_id, activity_type, bd_date, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)')
+              .bind(crypto.randomUUID(), user.id, 'checkin', today, ip, req.headers.get('User-Agent') || ''),
+          ]);
+        } catch (err) {
+          if (err instanceof Error && /UNIQUE constraint/i.test(err.message)) {
+            return json({ error: 'আজকের চেক-ইন ইতিমধ্যেই সম্পন্ন হয়েছে।' }, 409, cors);
+          }
+          throw err;
+        }
 
         const updated = (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>())!;
-        return json({ reward: centsToNum(rewardCents), streak: newStreak, user: sanitizeUser(updated) }, 200, cors);
+        return json({ reward: centsToNum(rewardCents), rewardCents, bdDate: today, streak: newStreak, user: sanitizeUser(updated) }, 200, cors);
       }
 
       // Daily Quiz: Next Question (never returns correct_index)
@@ -642,8 +512,10 @@ export default {
         );
       }
 
-      // Daily Quiz: Submit Answer (Server-graded)
+      // Daily Quiz: Submit Answer (verified email + Turnstile + server-graded)
       if (path === '/api/quiz/answer' && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const okRate = await checkRateLimit(env, `quiz:${user.id}`, 30, 60);
         if (!okRate) {
           await logFraud(env, user.id, 'quiz_velocity', 'medium', ip, 'Quiz answer rate limit exceeded');
@@ -696,8 +568,10 @@ export default {
         );
       }
 
-      // Scratch Card (Server-side CSPRNG, 1/day)
+      // Scratch Card (verified email + CSPRNG + 1/day)
       if (path === '/api/scratch/claim' && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const okRate = await checkRateLimit(env, `scratch:${user.id}`, 10, 60);
         if (!okRate) return json({ error: 'Too many requests.' }, 429, cors);
         const body = await readJson<{ turnstileToken?: string }>(req);
@@ -709,19 +583,28 @@ export default {
           .first<{ reward_cents: number }>();
         if (existing) return json({ error: 'আজকের স্ক্র্যাচ কার্ড ইতিমধ্যেই ব্যবহার হয়েছে।', reward: centsToNum(existing.reward_cents) }, 409, cors);
 
-        const rewardCents = secureScratchRewardCents();
+        const minScratch = await getSettingInt(env, 'scratch_min_coin_cents', 25);
+        const maxScratch = await getSettingInt(env, 'scratch_max_coin_cents', 500);
+        const rewardCents = secureScratchRewardCents(minScratch, maxScratch);
         const cardId = crypto.randomUUID();
         const newBalance = user.coin_cents + rewardCents;
 
-        await env.DB.batch([
-          env.DB.prepare('INSERT INTO scratch_cards (id, user_id, bd_date, reward_cents) VALUES (?, ?, ?, ?)').bind(cardId, user.id, today, rewardCents),
-          env.DB.prepare('UPDATE users SET coin_cents = coin_cents + ?, updated_at = datetime("now") WHERE id = ?').bind(rewardCents, user.id),
-          env.DB.prepare(
-            'INSERT INTO coin_ledger (id, user_id, entry_type, amount_cents, balance_after_cents, ref_type, ref_id, idempotency_key, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          ).bind(crypto.randomUUID(), user.id, 'scratch_reward', rewardCents, newBalance, 'scratch', cardId, `scratch:${user.id}:${today}`, 'লাকি স্ক্র্যাচ কার্ড পুরস্কার'),
-        ]);
+        try {
+          await env.DB.batch([
+            env.DB.prepare('INSERT INTO scratch_cards (id, user_id, bd_date, reward_cents) VALUES (?, ?, ?, ?)').bind(cardId, user.id, today, rewardCents),
+            env.DB.prepare('UPDATE users SET coin_cents = coin_cents + ?, updated_at = datetime("now") WHERE id = ?').bind(rewardCents, user.id),
+            env.DB.prepare(
+              'INSERT INTO coin_ledger (id, user_id, entry_type, amount_cents, balance_after_cents, ref_type, ref_id, idempotency_key, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            ).bind(crypto.randomUUID(), user.id, 'scratch_reward', rewardCents, newBalance, 'scratch', cardId, `scratch:${user.id}:${today}`, 'লাকি স্ক্র্যাচ কার্ড পুরস্কার'),
+          ]);
+        } catch (err) {
+          if (err instanceof Error && /UNIQUE constraint/i.test(err.message)) {
+            return json({ error: 'আজকের স্ক্র্যাচ কার্ড ইতিমধ্যেই ব্যবহার হয়েছে।' }, 409, cors);
+          }
+          throw err;
+        }
         const updated = (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>())!;
-        return json({ reward: centsToNum(rewardCents), user: sanitizeUser(updated) }, 200, cors);
+        return json({ reward: centsToNum(rewardCents), rewardCents, bdDate: today, user: sanitizeUser(updated) }, 200, cors);
       }
 
       // Trees: List mine
@@ -752,6 +635,8 @@ export default {
 
       // Trees: Plant
       if (path === '/api/trees/plant' && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const body = await readJson<{ speciesId?: string; location?: string; countryCode?: string }>(req);
         if (!body?.speciesId) return json({ error: 'speciesId is required.' }, 400, cors);
         const location = (body.location || 'বাংলাদেশ').trim().slice(0, 60);
@@ -783,6 +668,8 @@ export default {
 
       // Trees: Water
       if (/^\/api\/trees\/[^/]+\/water$/.test(path) && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const treeId = path.split('/')[3];
         const tree = await env.DB.prepare('SELECT * FROM trees WHERE id = ? AND user_id = ?')
           .bind(treeId, user.id)
@@ -817,6 +704,8 @@ export default {
 
       // Trees: Harvest
       if (/^\/api\/trees\/[^/]+\/harvest$/.test(path) && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const treeId = path.split('/')[3];
         const tree = await env.DB.prepare('SELECT * FROM trees WHERE id = ? AND user_id = ?')
           .bind(treeId, user.id)
@@ -840,6 +729,8 @@ export default {
 
       // Trees: Upload photo to R2
       if (/^\/api\/trees\/[^/]+\/photo$/.test(path) && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const treeId = path.split('/')[3];
         const tree = await env.DB.prepare('SELECT id FROM trees WHERE id = ? AND user_id = ?').bind(treeId, user.id).first();
         if (!tree) return json({ error: 'Tree not found.' }, 404, cors);
@@ -928,8 +819,10 @@ export default {
         );
       }
 
-      // Mobile Recharge request (deducts settled BDT atomically, queued for admin fulfillment)
+      // Mobile Recharge request
       if (path === '/api/wallet/recharge' && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const body = await readJson<{ operator?: string; mobileNumber?: string; amountBdt?: number; turnstileToken?: string }>(req);
         const turnstile = await verifyTurnstile(env, body?.turnstileToken, ip, user.id);
         if (!turnstile.ok) return json({ error: turnstile.error }, turnstile.status || 403, cors);
@@ -972,8 +865,10 @@ export default {
         return json({ id, status: 'pending', user: sanitizeUser(updated) }, 201, cors);
       }
 
-      // Donation (supports settled BDT or coins)
+      // Donation
       if (path === '/api/wallet/donate' && req.method === 'POST') {
+        const unverified = requireVerifiedEmail(user, cors);
+        if (unverified) return unverified;
         const body = await readJson<{ orgId?: string; source?: 'bdt' | 'coin'; amount?: number; turnstileToken?: string }>(req);
         const turnstile = await verifyTurnstile(env, body?.turnstileToken, ip, user.id);
         if (!turnstile.ok) return json({ error: turnstile.error }, turnstile.status || 403, cors);
@@ -1029,9 +924,9 @@ export default {
         return json({ id: donationId, receiptCode, user: sanitizeUser(updated) }, 201, cors);
       }
 
-      // ===== ADMIN ROUTES (strictly enforce user.role === 'admin') =====
+      // ===== ADMIN ROUTES (strictly enforce verified email matching server ADMIN_EMAIL) =====
       if (path.startsWith('/api/admin/')) {
-        if (user.role !== 'admin') {
+        if (user.role !== 'admin' || user.email_verified !== 1 || !isListedAdmin(env, user.email)) {
           await logFraud(env, user.id, 'unauthorized_admin_access', 'high', ip, `Attempted ${req.method} ${path}`);
           return json({ error: 'Admin access required.' }, 403, cors);
         }
@@ -1057,9 +952,9 @@ export default {
               minRechargeBdt: await getSettingInt(env, 'min_recharge_bdt', 20),
               currentMonth: monthKey(),
               readiness: {
-                googleSignInConfigured: Boolean(env.GOOGLE_CLIENT_ID),
+                firebaseAuthConfigured: Boolean(env.FIREBASE_PROJECT_ID),
                 turnstileConfigured: Boolean(env.TURNSTILE_SECRET_KEY),
-                jwtConfigured: Boolean(env.JWT_SECRET),
+                adminEmailConfigured: Boolean((env.ADMIN_EMAIL || env.ADMIN_EMAILS || '').trim()),
                 database: 'cloudflare-d1',
                 storage: 'cloudflare-r2',
               },
@@ -1076,7 +971,7 @@ export default {
 
         if (/^\/api\/admin\/users\/[^/]+$/.test(path) && req.method === 'PATCH') {
           const targetId = path.split('/')[4];
-          const body = await readJson<{ isBanned?: boolean; banReason?: string; role?: 'user' | 'admin' }>(req);
+          const body = await readJson<{ isBanned?: boolean; banReason?: string }>(req);
           if (targetId === user.id && body?.isBanned === true) {
             return json({ error: 'You cannot suspend your own admin account.' }, 400, cors);
           }
@@ -1085,12 +980,164 @@ export default {
               .bind(body.isBanned ? 1 : 0, (body.banReason || '').slice(0, 200), targetId)
               .run();
           }
-          if (body?.role === 'user' || body?.role === 'admin') {
-            await env.DB.prepare('UPDATE users SET role = ?, updated_at = datetime("now") WHERE id = ?').bind(body.role, targetId).run();
-          }
           const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(targetId).first<UserRow>();
           if (!updated) return json({ error: 'User not found.' }, 404, cors);
           return json({ user: sanitizeUser(updated) }, 200, cors);
+        }
+
+        if (path === '/api/admin/ledger' && req.method === 'GET') {
+          const filterUserId = (url.searchParams.get('userId') || '').trim();
+          const rawLimit = Number(url.searchParams.get('limit') || '100');
+          const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 250) : 100;
+
+          const entriesRes = filterUserId
+            ? await env.DB.prepare(
+                `SELECT l.*, u.name as user_name, u.email as user_email
+                 FROM coin_ledger l JOIN users u ON u.id = l.user_id
+                 WHERE l.user_id = ?
+                 ORDER BY l.created_at DESC LIMIT ?`
+              )
+                .bind(filterUserId, limit)
+                .all()
+            : await env.DB.prepare(
+                `SELECT l.*, u.name as user_name, u.email as user_email
+                 FROM coin_ledger l JOIN users u ON u.id = l.user_id
+                 ORDER BY l.created_at DESC LIMIT ?`
+              )
+                .bind(limit)
+                .all();
+
+          const ledgerSumRow = filterUserId
+            ? await env.DB.prepare('SELECT COUNT(*) as c, COALESCE(SUM(amount_cents), 0) as s FROM coin_ledger WHERE user_id = ?')
+                .bind(filterUserId)
+                .first<{ c: number; s: number }>()
+            : await env.DB.prepare('SELECT COUNT(*) as c, COALESCE(SUM(amount_cents), 0) as s FROM coin_ledger').first<{ c: number; s: number }>();
+
+          const userSumRow = filterUserId
+            ? await env.DB.prepare('SELECT COALESCE(SUM(coin_cents), 0) as s FROM users WHERE id = ?')
+                .bind(filterUserId)
+                .first<{ s: number }>()
+            : await env.DB.prepare('SELECT COALESCE(SUM(coin_cents), 0) as s FROM users').first<{ s: number }>();
+
+          const sumLedgerCents = ledgerSumRow?.s || 0;
+          const sumUserCoinsCents = userSumRow?.s || 0;
+
+          return json(
+            {
+              summary: {
+                totalEntries: ledgerSumRow?.c || 0,
+                sumLedgerCents,
+                sumUserCoinsCents,
+                driftCents: sumUserCoinsCents - sumLedgerCents,
+                bdToday: today,
+                filterUserId: filterUserId || null,
+              },
+              entries: entriesRes.results.map((l) => ({
+                id: l.id,
+                userId: l.user_id,
+                userName: l.user_name,
+                userEmail: l.user_email,
+                entryType: l.entry_type,
+                amountCents: Number(l.amount_cents),
+                amount: centsToNum(Number(l.amount_cents)),
+                balanceAfterCents: Number(l.balance_after_cents),
+                balanceAfter: centsToNum(Number(l.balance_after_cents)),
+                idempotencyKey: l.idempotency_key,
+                note: l.note,
+                createdAt: l.created_at,
+              })),
+            },
+            200,
+            cors
+          );
+        }
+
+        if (path === '/api/admin/settings' && req.method === 'GET') {
+          return json(
+            {
+              dailyCheckinCoinCents: await getSettingInt(env, 'daily_checkin_coin_cents', 25),
+              quizRewardCoinCents: await getSettingInt(env, 'quiz_reward_coin_cents', 50),
+              quizDailyLimit: await getSettingInt(env, 'quiz_daily_limit', 100),
+              scratchMinCoinCents: await getSettingInt(env, 'scratch_min_coin_cents', 25),
+              scratchMaxCoinCents: await getSettingInt(env, 'scratch_max_coin_cents', 500),
+              coinsPerBdt: await getSettingInt(env, 'coins_per_bdt', 100),
+              minRechargeBdt: await getSettingInt(env, 'min_recharge_bdt', 20),
+              bdToday: today,
+            },
+            200,
+            cors
+          );
+        }
+
+        if (path === '/api/admin/settings' && req.method === 'PATCH') {
+          const body = await readJson<Record<string, unknown>>(req);
+          if (!body) return json({ error: 'Invalid JSON body.' }, 400, cors);
+
+          const curDaily = await getSettingInt(env, 'daily_checkin_coin_cents', 25);
+          const curQuiz = await getSettingInt(env, 'quiz_reward_coin_cents', 50);
+          const curQuizLimit = await getSettingInt(env, 'quiz_daily_limit', 100);
+          const curScratchMin = await getSettingInt(env, 'scratch_min_coin_cents', 25);
+          const curScratchMax = await getSettingInt(env, 'scratch_max_coin_cents', 500);
+          const curCoinsPerBdt = await getSettingInt(env, 'coins_per_bdt', 100);
+          const curMinRecharge = await getSettingInt(env, 'min_recharge_bdt', 20);
+
+          const parseBound = (val: unknown, fallback: number, min: number, max: number, label: string) => {
+            if (val === undefined) return { ok: true as const, value: fallback };
+            const n = Number(val);
+            if (!Number.isInteger(n) || n < min || n > max) {
+              return { ok: false as const, error: `${label} অবশ্যই ${min} থেকে ${max} এর মধ্যে পূর্ণসংখ্যা হতে হবে।` };
+            }
+            return { ok: true as const, value: n };
+          };
+
+          const pDaily = parseBound(body.dailyCheckinCoinCents, curDaily, 1, 10000, 'ডেইলি চেক-ইন একক');
+          const pQuiz = parseBound(body.quizRewardCoinCents, curQuiz, 1, 10000, 'কুইজ পুরস্কার একক');
+          const pQuizLimit = parseBound(body.quizDailyLimit, curQuizLimit, 1, 500, 'দৈনিক কুইজ লিমিট');
+          const pScratchMin = parseBound(body.scratchMinCoinCents, curScratchMin, 1, 10000, 'স্ক্র্যাচ সর্বনিম্ন একক');
+          const pScratchMax = parseBound(body.scratchMaxCoinCents, curScratchMax, 1, 50000, 'স্ক্র্যাচ সর্বোচ্চ একক');
+          const pRate = parseBound(body.coinsPerBdt, curCoinsPerBdt, 1, 100000, 'প্রতি ৳১ কয়েন হার');
+          const pMinRech = parseBound(body.minRechargeBdt, curMinRecharge, 1, 10000, 'ন্যূনতম রিচার্জ (৳)');
+
+          if (!pDaily.ok) return json({ error: pDaily.error }, 400, cors);
+          if (!pQuiz.ok) return json({ error: pQuiz.error }, 400, cors);
+          if (!pQuizLimit.ok) return json({ error: pQuizLimit.error }, 400, cors);
+          if (!pScratchMin.ok) return json({ error: pScratchMin.error }, 400, cors);
+          if (!pScratchMax.ok) return json({ error: pScratchMax.error }, 400, cors);
+          if (!pRate.ok) return json({ error: pRate.error }, 400, cors);
+          if (!pMinRech.ok) return json({ error: pMinRech.error }, 400, cors);
+          if (pScratchMin.value > pScratchMax.value) {
+            return json({ error: 'স্ক্র্যাচ সর্বনিম্ন একক সর্বোচ্চ এককের চেয়ে বেশি হতে পারবে না।' }, 400, cors);
+          }
+
+          const updates: [string, number][] = [
+            ['daily_checkin_coin_cents', pDaily.value],
+            ['quiz_reward_coin_cents', pQuiz.value],
+            ['quiz_daily_limit', pQuizLimit.value],
+            ['scratch_min_coin_cents', pScratchMin.value],
+            ['scratch_max_coin_cents', pScratchMax.value],
+            ['coins_per_bdt', pRate.value],
+            ['min_recharge_bdt', pMinRech.value],
+          ];
+          await env.DB.batch(
+            updates.map(([k, v]) =>
+              env.DB.prepare('INSERT INTO admin_settings (key, value, updated_at) VALUES (?, ?, datetime("now")) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime("now")').bind(k, String(v))
+            )
+          );
+
+          return json(
+            {
+              dailyCheckinCoinCents: pDaily.value,
+              quizRewardCoinCents: pQuiz.value,
+              quizDailyLimit: pQuizLimit.value,
+              scratchMinCoinCents: pScratchMin.value,
+              scratchMaxCoinCents: pScratchMax.value,
+              coinsPerBdt: pRate.value,
+              minRechargeBdt: pMinRech.value,
+              bdToday: today,
+            },
+            200,
+            cors
+          );
         }
 
         if (path === '/api/admin/redemptions' && req.method === 'GET') {

@@ -1,4 +1,4 @@
--- GreenCity D1 (SQLite) Production Schema
+-- GreenCity D1 (SQLite) Production Schema (Firebase Auth + D1 Ledger)
 -- Currency stored in integer minor units to prevent floating-point drift:
 --   coin_cents: 100 = 1.00 coin (e.g., 25 = 0.25 coin)
 --   bdt_paisa:  100 = 1.00 BDT  (e.g., 2000 = ৳20.00)
@@ -7,11 +7,12 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
+  firebase_uid TEXT UNIQUE NOT NULL,
   email TEXT UNIQUE NOT NULL,
+  email_verified INTEGER NOT NULL DEFAULT 0,
   name TEXT NOT NULL,
   avatar_url TEXT,
-  google_sub TEXT UNIQUE,
-  password_hash TEXT,
+  auth_provider TEXT NOT NULL DEFAULT 'password',
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
   coin_cents INTEGER NOT NULL DEFAULT 0 CHECK (coin_cents >= 0),
   bdt_paisa INTEGER NOT NULL DEFAULT 0 CHECK (bdt_paisa >= 0),

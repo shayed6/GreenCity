@@ -14,27 +14,33 @@ export interface AppConfig {
   runtime: string;
   database: string;
   storage: string;
-  googleSignInConfigured: boolean;
+  firebaseAuthConfigured: boolean;
   turnstileConfigured: boolean;
-  jwtConfigured: boolean;
-  hasAdminAccount: boolean;
+  adminEmailConfigured: boolean;
   coinsPerBdt: number;
   minRechargeBdt: number;
+  dailyCheckinCoin?: number;
+  quizRewardCoin?: number;
+  bdToday?: string;
 }
 
 export interface UserProfile {
   id: string;
+  firebaseUid: string;
   email: string;
+  emailVerified: boolean;
   name: string;
   avatarUrl: string | null;
+  authProvider: string;
   role: 'user' | 'admin';
+  coinCents: number;
+  bdtPaisa: number;
   coinBalance: number;
   bdtBalance: number;
   checkinStreak: number;
   lastCheckinDate: string | null;
   quizCorrectTotal: number;
   isBanned: boolean;
-  hasGoogleLink: boolean;
   createdAt: string;
 }
 
@@ -176,9 +182,9 @@ export interface AdminOverview {
   minRechargeBdt: number;
   currentMonth: string;
   readiness: {
-    googleSignInConfigured: boolean;
+    firebaseAuthConfigured: boolean;
     turnstileConfigured: boolean;
-    jwtConfigured: boolean;
+    adminEmailConfigured: boolean;
     database: string;
     storage: string;
   };
@@ -203,4 +209,42 @@ export interface AdminQuizQuestion {
   correctIndex: number;
   explanation: string;
   isActive: boolean;
+}
+
+export interface AdminLedgerEntry {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  entryType: string;
+  amountCents: number;
+  amount: number;
+  balanceAfterCents: number;
+  balanceAfter: number;
+  idempotencyKey: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface AdminLedgerData {
+  summary: {
+    totalEntries: number;
+    sumLedgerCents: number;
+    sumUserCoinsCents: number;
+    driftCents: number;
+    bdToday: string;
+    filterUserId: string | null;
+  };
+  entries: AdminLedgerEntry[];
+}
+
+export interface AdminSettings {
+  dailyCheckinCoinCents: number;
+  quizRewardCoinCents: number;
+  quizDailyLimit: number;
+  scratchMinCoinCents: number;
+  scratchMaxCoinCents: number;
+  coinsPerBdt: number;
+  minRechargeBdt: number;
+  bdToday: string;
 }

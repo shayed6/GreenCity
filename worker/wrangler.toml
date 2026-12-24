@@ -10,15 +10,14 @@ MIN_RECHARGE_BDT = "20"
 DAILY_CHECKIN_COIN_CENTS = "25"
 QUIZ_REWARD_COIN_CENTS = "50"
 QUIZ_DAILY_LIMIT = "100"
-# Comma-separated allowed origins (e.g. https://greencity.pages.dev,https://localhost,capacitor://localhost)
+# Firebase Project ID used to verify every Firebase ID token (iss & aud)
+FIREBASE_PROJECT_ID = "greencity-b0670"
+# Single server-configured verified admin email (comma-separated ADMIN_EMAILS also supported)
+ADMIN_EMAIL = ""
+# Comma-separated allowed origins (e.g. https://greencity.quizze.workers.dev,https://localhost,capacitor://localhost)
 ALLOWED_ORIGINS = ""
-# Comma-separated initial admin Google/email addresses
-ADMIN_EMAILS = ""
-# Google OAuth 2.0 Web Client ID (public ID, set via wrangler vars or dashboard)
-GOOGLE_CLIENT_ID = ""
 
-# Secrets (set with `wrangler secret put <NAME>`):
-# JWT_SECRET
+# Secrets (set via `wrangler secret put <NAME>` or Cloudflare Dashboard):
 # TURNSTILE_SECRET_KEY
 
 [[d1_databases]]
