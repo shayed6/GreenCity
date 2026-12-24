@@ -103,7 +103,7 @@ interface TreeRec {
   waterCount: number;
   status: 'growing' | 'mature' | 'harvested';
   harvestRewardCents: number;
-  photoKey: string | null;
+  photoUrl: string | null;
   plantedAt: string;
   harvestedAt: string | null;
 }
@@ -181,8 +181,23 @@ function getFirebaseProjectId(): string {
 
 const OPERATORS = new Set(['Grameenphone', 'Robi', 'Banglalink', 'Airtel', 'Teletalk']);
 const BD_MOBILE_REGEX = /^01[3-9]\d{8}$/;
-const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+
+function isSafeImageUrl(url: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (url === null || url === undefined || url === '') return { ok: true, value: null };
+  if (typeof url !== 'string') return { ok: false, error: 'সঠিক ছবির লিংক (URL) দিন।' };
+  const trimmed = url.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (trimmed.length > 500) return { ok: false, error: 'ছবির লিংক সর্বোচ্চ ৫০০ অক্ষরের হতে পারে।' };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return { ok: false, error: 'শুধু https:// দিয়ে শুরু হওয়া ছবির URL ব্যবহার করুন।' };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, error: 'সঠিক ছবির URL দিন (যেমন https://example.com/tree.jpg)।' };
+  }
+}
 
 // Server-side in-memory store mirroring D1 schema (production uses Cloudflare D1 in /worker)
 const users = new Map<string, UserRec>();
@@ -199,7 +214,6 @@ const donations: DonationRec[] = [];
 const settlements: SettlementRec[] = [];
 const fraudEvents: FraudRec[] = [];
 const rateLimits = new Map<string, { count: number; windowStart: number }>();
-const mediaStore = new Map<string, { buffer: Buffer; contentType: string }>();
 
 const settings = {
   coinsPerBdt: 100,
@@ -532,37 +546,23 @@ async function start() {
     next();
   });
 
-  app.post(
-    '/api/trees/:id/photo',
-    requireAuth,
-    requireVerifiedEmail,
-    express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' }),
-    (req: AuthedRequest, res: Response) => {
-      const user = req.user!;
-      const tree = trees.get(String(req.params.id));
-      if (!tree || tree.userId !== user.id) {
-        res.status(404).json({ error: 'Tree not found.' });
-        return;
-      }
-      const contentType = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      if (!ALLOWED_IMAGE_TYPES.has(contentType)) {
-        res.status(400).json({ error: 'Only JPEG, PNG, or WebP images are allowed.' });
-        return;
-      }
-      const buf = req.body as Buffer;
-      if (!Buffer.isBuffer(buf) || buf.byteLength === 0 || buf.byteLength > MAX_UPLOAD_BYTES) {
-        res.status(400).json({ error: 'Image must be between 1 byte and 2 MB.' });
-        return;
-      }
-      const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
-      const key = `trees/${user.id}/${crypto.randomUUID()}.${ext}`;
-      mediaStore.set(key, { buffer: buf, contentType });
-      tree.photoKey = key;
-      res.json({ photoUrl: `/api/media/${key}` });
-    }
-  );
-
   app.use('/api', express.json({ limit: '100kb' }));
+
+  app.post('/api/trees/:id/photo', requireAuth, requireVerifiedEmail, (req: AuthedRequest, res: Response) => {
+    const user = req.user!;
+    const tree = trees.get(String(req.params.id));
+    if (!tree || tree.userId !== user.id) {
+      res.status(404).json({ error: 'Tree not found.' });
+      return;
+    }
+    const parsed = isSafeImageUrl(req.body?.photoUrl);
+    if (!parsed.ok) {
+      res.status(400).json({ error: (parsed as { ok: false; error: string }).error });
+      return;
+    }
+    tree.photoUrl = (parsed as { ok: true; value: string | null }).value;
+    res.json({ photoUrl: tree.photoUrl });
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, runtime: 'node-preview', date: bdDateString() });
@@ -572,7 +572,7 @@ async function start() {
     res.json({
       runtime: 'node-preview',
       database: 'in-memory-preview (D1 schema ready in /worker)',
-      storage: 'in-memory-preview (R2 handler ready in /worker)',
+      storage: 'image-url-in-d1',
       firebaseAuthConfigured: Boolean(getFirebaseProjectId()),
       turnstileConfigured: Boolean(process.env.TURNSTILE_SECRET_KEY),
       adminEmailConfigured: Boolean((process.env.ADMIN_EMAIL || process.env.ADMIN_EMAILS || '').trim()),
@@ -582,22 +582,6 @@ async function start() {
       quizRewardCoin: centsToNum(settings.quizRewardCoinCents),
       bdToday: bdDateString(0),
     });
-  });
-
-  app.get(/^\/api\/media\/(.+)$/, (req, res) => {
-    const key = req.path.slice('/api/media/'.length);
-    if (!key.startsWith('trees/') || key.includes('..')) {
-      res.status(400).json({ error: 'Invalid media key.' });
-      return;
-    }
-    const item = mediaStore.get(key);
-    if (!item) {
-      res.status(404).json({ error: 'Media not found.' });
-      return;
-    }
-    res.setHeader('Content-Type', item.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.send(item.buffer);
   });
 
   app.get('/api/tv/channels', (_req, res) => {
@@ -798,7 +782,7 @@ async function start() {
         waterCount: t.waterCount,
         status: t.status,
         harvestReward: centsToNum(t.harvestRewardCents),
-        photoUrl: t.photoKey ? `/api/media/${t.photoKey}` : null,
+        photoUrl: t.photoUrl,
         plantedAt: t.plantedAt,
         harvestedAt: t.harvestedAt,
       }));
@@ -833,7 +817,7 @@ async function start() {
       waterCount: 0,
       status: 'growing',
       harvestRewardCents: sp.harvestRewardCents,
-      photoKey: null,
+      photoUrl: null,
       plantedAt: new Date().toISOString(),
       harvestedAt: null,
     });
@@ -1036,7 +1020,7 @@ async function start() {
         turnstileConfigured: Boolean(process.env.TURNSTILE_SECRET_KEY),
         adminEmailConfigured: Boolean((process.env.ADMIN_EMAIL || process.env.ADMIN_EMAILS || '').trim()),
         database: 'node-preview-memory (deploy /worker for D1)',
-        storage: 'node-preview-memory (deploy /worker for R2)',
+        storage: 'image-url-in-d1',
       },
     });
   });

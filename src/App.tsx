@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Leaf, LayoutDashboard, CircleHelp, Gift, TreePine, Wallet, Tv, Trophy,
   Target, UserRound, Menu, Bell, ChevronRight, Coins, Sprout,
   Droplets, MapPin, Play, CheckCircle2, ArrowUpRight,
-  Plus, Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Upload
+  Plus, Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Link2
 } from 'lucide-react';
-import { apiRequest, fetchAppConfig, getApiFallbackUrl, resolveActiveMediaUrl, uploadTreePhoto } from './lib/api';
+import { apiRequest, fetchAppConfig, getApiFallbackUrl, saveTreePhotoUrl } from './lib/api';
 import {
   firebaseLogout,
   friendlyFirebaseError,
@@ -275,7 +275,7 @@ function App() {
           <div className="top-left">
             <button className="menu-btn" onClick={() => setMenu(true)}><Menu /></button>
             <div>
-              <span className="eyebrow">GREEN LIVING • {config?.runtime === 'cloudflare-worker' ? 'WORKERS + D1 + R2' : 'SERVER LEDGER'}</span>
+              <span className="eyebrow">GREEN LIVING • {config?.runtime === 'cloudflare-worker' ? 'WORKERS + D1' : 'SERVER LEDGER'}</span>
               <h1>{nav.find((n) => n.id === page)?.label || 'হোম'}</h1>
             </div>
           </div>
@@ -744,15 +744,19 @@ function Trees({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: s
     }
   };
 
-  const handlePhoto = async (treeId: string, e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const [photoEditId, setPhotoEditId] = useState<string | null>(null);
+  const [photoDraft, setPhotoDraft] = useState('');
+
+  const handleSavePhotoUrl = async (treeId: string, e: FormEvent) => {
+    e.preventDefault();
     try {
-      await uploadTreePhoto(treeId, file);
-      notify('গাছের ছবি স্টোরেজে (R2) আপলোড হয়েছে');
+      await saveTreePhotoUrl(treeId, photoDraft.trim() || null);
+      notify(photoDraft.trim() ? 'গাছের ছবির URL D1 ডাটাবেসে সংরক্ষিত হয়েছে' : 'গাছের ছবি সরানো হয়েছে');
+      setPhotoEditId(null);
+      setPhotoDraft('');
       await load();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'ছবি আপলোড ব্যর্থ');
+      notify(err instanceof Error ? err.message : 'ছবির URL সংরক্ষণ ব্যর্থ');
     }
   };
 
@@ -818,7 +822,7 @@ function Trees({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: s
       ) : (
         <div className="tree-grid">
           {myTrees.map((t) => {
-            const mediaUrl = resolveActiveMediaUrl(t.photoUrl);
+            const mediaUrl = t.photoUrl && t.photoUrl.startsWith('https://') ? t.photoUrl : null;
             return (
               <div className="tree-card" key={t.id}>
                 <div className="tree-emoji">
@@ -837,11 +841,33 @@ function Trees({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: s
                     {t.status === 'mature' && (
                       <button onClick={() => void harvest(t.id)}><Coins size={15} /> রিটার্ন ({bn(t.harvestReward)})</button>
                     )}
-                    <label className="upload-chip">
-                      <Upload size={13} /> ছবি
-                      <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => void handlePhoto(t.id, e)} />
-                    </label>
+                    <button
+                      type="button"
+                      className="upload-chip"
+                      onClick={() => {
+                        if (photoEditId === t.id) {
+                          setPhotoEditId(null);
+                          setPhotoDraft('');
+                        } else {
+                          setPhotoEditId(t.id);
+                          setPhotoDraft(t.photoUrl || '');
+                        }
+                      }}
+                    >
+                      <Link2 size={13} /> ছবির URL
+                    </button>
                   </div>
+                  {photoEditId === t.id && (
+                    <form onSubmit={(e) => void handleSavePhotoUrl(t.id, e)} className="gc-form" style={{ marginTop: 10 }}>
+                      <input
+                        type="url"
+                        placeholder="https://example.com/tree.jpg"
+                        value={photoDraft}
+                        onChange={(e) => setPhotoDraft(e.target.value)}
+                      />
+                      <button type="submit" className="table-btn ok">সেভ করুন</button>
+                    </form>
+                  )}
                 </div>
               </div>
             );

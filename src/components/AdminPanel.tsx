@@ -270,7 +270,7 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
           <div className="panel admin-readiness">
             <h3>সিস্টেম ও সিকিউরিটি স্ট্যাটাস</h3>
             <div className="mini-stat"><span>ডাটাবেস ব্যাকএন্ড</span><b>{overview.readiness.database}</b></div>
-            <div className="mini-stat"><span>মিডিয়া স্টোরেজ (R2)</span><b>{overview.readiness.storage}</b></div>
+            <div className="mini-stat"><span>ছবি সংরক্ষণ (URL)</span><b>{overview.readiness.storage}</b></div>
             <div className="mini-stat"><span>Firebase Auth (Server)</span><b className={overview.readiness.firebaseAuthConfigured ? 'green-text' : 'red-text'}>{overview.readiness.firebaseAuthConfigured ? 'সক্রিয়' : 'কনফিগার করা নেই'}</b></div>
             <div className="mini-stat"><span>ADMIN_EMAIL (Server)</span><b className={overview.readiness.adminEmailConfigured ? 'green-text' : 'red-text'}>{overview.readiness.adminEmailConfigured ? 'সেট করা আছে' : 'কনফিগার করা নেই'}</b></div>
             <div className="mini-stat"><span>Cloudflare Turnstile Secret</span><b className={overview.readiness.turnstileConfigured ? 'green-text' : 'red-text'}>{overview.readiness.turnstileConfigured ? 'সক্রিয়' : 'কনফিগার করা নেই'}</b></div>

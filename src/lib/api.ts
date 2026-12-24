@@ -12,12 +12,6 @@ export function getApiFallbackUrl(): string | null {
   return fallbackFromUrl;
 }
 
-export function resolveActiveMediaUrl(pathOrUrl: string | null): string | null {
-  if (!pathOrUrl) return null;
-  if (pathOrUrl.startsWith('https://') || pathOrUrl.startsWith('http://')) return pathOrUrl;
-  return `${resolveBase()}${pathOrUrl}`;
-}
-
 async function getBearerToken(): Promise<string | null> {
   const auth = getFirebaseAuth();
   const user = auth?.currentUser;
@@ -89,19 +83,9 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   return data as T;
 }
 
-export async function uploadTreePhoto(treeId: string, file: File): Promise<{ photoUrl: string }> {
-  const base = resolveBase();
-  const headers = new Headers({ 'Content-Type': file.type });
-  const token = await getBearerToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  const res = await fetch(`${base}/api/trees/${encodeURIComponent(treeId)}/photo`, {
+export async function saveTreePhotoUrl(treeId: string, photoUrl: string | null): Promise<{ photoUrl: string | null }> {
+  return apiRequest<{ photoUrl: string | null }>(`/api/trees/${encodeURIComponent(treeId)}/photo`, {
     method: 'POST',
-    headers,
-    body: file,
+    body: JSON.stringify({ photoUrl }),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(typeof data.error === 'string' ? data.error : 'ছবি আপলোড ব্যর্থ হয়েছে।', res.status);
-  }
-  return data as { photoUrl: string };
 }

@@ -78,7 +78,7 @@ export function AuthGate({ config, apiFallbackUrl, notify }: Props) {
             </div>
           </div>
           <h1>প্রতিদিনের সবুজ কাজে<br /><em>বাস্তব লেজার-ভিত্তিক রিওয়ার্ড।</em></h1>
-          <p>Firebase Authentication দিয়ে নিরাপদ প্রবেশ এবং Cloudflare Workers + D1 + R2-তে অপরিবর্তনীয় কয়েন লেজার।</p>
+          <p>Firebase Authentication দিয়ে নিরাপদ প্রবেশ এবং Cloudflare Workers + D1-তে অপরিবর্তনীয় কয়েন লেজার।</p>
           <div className="auth-points">
             <div><ShieldCheck size={16} /> কোনো ডেমো কয়েন নেই — ইমেইল যাচাই (verify) না করলে কয়েন অর্জন করা যাবে না।</div>
             <div><ShieldCheck size={16} /> অ্যাডমিন অ্যাক্সেস কেবল সার্ভারের ADMIN_EMAIL-এর যাচাইকৃত অ্যাকাউন্টের জন্য।</div>

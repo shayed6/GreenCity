@@ -20,8 +20,6 @@ interface UserRow {
   created_at: string;
 }
 
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const BD_MOBILE_REGEX = /^01[3-9]\d{8}$/;
 const OPERATORS = new Set(['Grameenphone', 'Robi', 'Banglalink', 'Airtel', 'Teletalk']);
 
@@ -98,6 +96,23 @@ function isSafeYoutubeEmbed(url: string | null): string | null {
     return null;
   } catch {
     return null;
+  }
+}
+
+function isSafeImageUrl(url: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (url === null || url === undefined || url === '') return { ok: true, value: null };
+  if (typeof url !== 'string') return { ok: false, error: 'সঠিক ছবির লিংক (URL) দিন।' };
+  const trimmed = url.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (trimmed.length > 500) return { ok: false, error: 'ছবির লিংক সর্বোচ্চ ৫০০ অক্ষরের হতে পারে।' };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return { ok: false, error: 'শুধু https:// দিয়ে শুরু হওয়া ছবির URL ব্যবহার করুন।' };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, error: 'সঠিক ছবির URL দিন (যেমন https://example.com/tree.jpg)।' };
   }
 }
 
@@ -283,7 +298,7 @@ export default {
           {
             runtime: 'cloudflare-worker',
             database: 'cloudflare-d1',
-            storage: 'cloudflare-r2',
+            storage: 'image-url-in-d1',
             firebaseAuthConfigured: Boolean(env.FIREBASE_PROJECT_ID),
             turnstileConfigured: Boolean(env.TURNSTILE_SECRET_KEY),
             adminEmailConfigured: Boolean((env.ADMIN_EMAIL || env.ADMIN_EMAILS || '').trim()),
@@ -370,24 +385,6 @@ export default {
           200,
           cors
         );
-      }
-
-      // R2 media serving (tree photos)
-      if (path.startsWith('/api/media/') && req.method === 'GET') {
-        const key = path.slice('/api/media/'.length);
-        if (!key.startsWith('trees/') || key.includes('..')) {
-          return json({ error: 'Invalid media key.' }, 400, cors);
-        }
-        const obj = await env.MEDIA.get(key);
-        if (!obj) return json({ error: 'Media not found.' }, 404, cors);
-        return new Response(obj.body, {
-          status: 200,
-          headers: {
-            'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream',
-            'Cache-Control': 'public, max-age=86400',
-            ...cors,
-          },
-        });
       }
 
       // Every protected route verifies the Firebase ID token against FIREBASE_PROJECT_ID
@@ -623,7 +620,7 @@ export default {
               waterCount: Number(t.water_count),
               status: t.status,
               harvestReward: centsToNum(Number(t.harvest_reward_cents)),
-              photoUrl: t.photo_key ? `/api/media/${t.photo_key}` : null,
+              photoUrl: t.photo_url ? String(t.photo_url) : null,
               plantedAt: t.planted_at,
               harvestedAt: t.harvested_at,
             })),
@@ -727,7 +724,7 @@ export default {
         return json({ reward: centsToNum(tree.harvest_reward_cents), user: sanitizeUser(updated) }, 200, cors);
       }
 
-      // Trees: Upload photo to R2
+      // Trees: Save validated https image URL in D1 (no R2 needed)
       if (/^\/api\/trees\/[^/]+\/photo$/.test(path) && req.method === 'POST') {
         const unverified = requireVerifiedEmail(user, cors);
         if (unverified) return unverified;
@@ -735,19 +732,11 @@ export default {
         const tree = await env.DB.prepare('SELECT id FROM trees WHERE id = ? AND user_id = ?').bind(treeId, user.id).first();
         if (!tree) return json({ error: 'Tree not found.' }, 404, cors);
 
-        const contentType = (req.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
-        if (!ALLOWED_IMAGE_TYPES.has(contentType)) {
-          return json({ error: 'Only JPEG, PNG, or WebP images are allowed.' }, 400, cors);
-        }
-        const buf = await req.arrayBuffer();
-        if (buf.byteLength === 0 || buf.byteLength > MAX_UPLOAD_BYTES) {
-          return json({ error: 'Image must be between 1 byte and 2 MB.' }, 400, cors);
-        }
-        const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
-        const key = `trees/${user.id}/${crypto.randomUUID()}.${ext}`;
-        await env.MEDIA.put(key, buf, { httpMetadata: { contentType, cacheControl: 'public, max-age=86400' } });
-        await env.DB.prepare('UPDATE trees SET photo_key = ? WHERE id = ? AND user_id = ?').bind(key, treeId, user.id).run();
-        return json({ photoUrl: `/api/media/${key}` }, 200, cors);
+        const body = await readJson<{ photoUrl?: string | null }>(req);
+        const parsed = isSafeImageUrl(body?.photoUrl);
+        if (!parsed.ok) return json({ error: parsed.error }, 400, cors);
+        await env.DB.prepare('UPDATE trees SET photo_url = ? WHERE id = ? AND user_id = ?').bind(parsed.value, treeId, user.id).run();
+        return json({ photoUrl: parsed.value }, 200, cors);
       }
 
       // Wallet: Summary & ledgers
@@ -956,7 +945,7 @@ export default {
                 turnstileConfigured: Boolean(env.TURNSTILE_SECRET_KEY),
                 adminEmailConfigured: Boolean((env.ADMIN_EMAIL || env.ADMIN_EMAILS || '').trim()),
                 database: 'cloudflare-d1',
-                storage: 'cloudflare-r2',
+                storage: 'image-url-in-d1',
               },
             },
             200,

@@ -20,30 +20,8 @@ export interface D1Database {
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>;
 }
 
-export interface R2ObjectBody {
-  body: ReadableStream<Uint8Array>;
-  httpMetadata?: {
-    contentType?: string;
-    cacheControl?: string;
-  };
-  arrayBuffer(): Promise<ArrayBuffer>;
-}
-
-export interface R2Bucket {
-  put(
-    key: string,
-    value: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array> | string,
-    options?: {
-      httpMetadata?: { contentType?: string; cacheControl?: string };
-    }
-  ): Promise<unknown>;
-  get(key: string): Promise<R2ObjectBody | null>;
-  delete(key: string): Promise<void>;
-}
-
 export interface Env {
   DB: D1Database;
-  MEDIA: R2Bucket;
   ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
   FIREBASE_PROJECT_ID?: string;

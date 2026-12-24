@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS trees (
   last_watered_at TEXT,
   status TEXT NOT NULL DEFAULT 'growing' CHECK (status IN ('growing', 'mature', 'harvested')),
   harvest_reward_cents INTEGER NOT NULL,
-  photo_key TEXT,
+  photo_url TEXT,
   planted_at TEXT NOT NULL DEFAULT (datetime('now')),
   harvested_at TEXT
 );
