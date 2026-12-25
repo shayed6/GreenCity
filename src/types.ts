@@ -205,6 +205,12 @@ export interface MonthlyShareRecord {
   sharePct: number;
   poolPaisa: number;
   poolBdt: number;
+  carbonSharePct: number;
+  carbonPoolPaisa: number;
+  carbonPoolBdt: number;
+  opsSharePct: number;
+  opsPoolPaisa: number;
+  opsPoolBdt: number;
   distributedPaisa: number;
   distributedBdt: number;
   totalCoinsSnapshotCents: number;
@@ -228,6 +234,10 @@ export interface MonthlySharePreview {
   revenueBdt: number;
   poolPaisa: number;
   poolBdt: number;
+  carbonPoolPaisa: number;
+  carbonPoolBdt: number;
+  opsPoolPaisa: number;
+  opsPoolBdt: number;
   totalCoinsSnapshotCents: number;
   eligibleUserCount: number;
   rows: MonthlySharePreviewRow[];

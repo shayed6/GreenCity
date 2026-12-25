@@ -1770,7 +1770,9 @@ export async function adminPreviewMonthlyShare(revenueBdt: number): Promise<Mont
   if (!Number.isFinite(revenuePaisa) || revenuePaisa < 100) {
     throw new Error('মাসিক আয় কমপক্ষে ৳১ লিখুন।');
   }
-  const poolPaisa = Math.floor((revenuePaisa * 60) / 100);
+  const poolPaisa = Math.floor((revenuePaisa * 50) / 100);
+  const carbonPoolPaisa = Math.floor((revenuePaisa * 30) / 100);
+  const opsPoolPaisa = revenuePaisa - poolPaisa - carbonPoolPaisa;
   const users = await adminListUsers();
   const eligible = users.filter((u) => !u.isBanned && u.coinCents > 0);
   const totalCoinsSnapshotCents = eligible.reduce((sum, u) => sum + u.coinCents, 0);
@@ -1793,6 +1795,10 @@ export async function adminPreviewMonthlyShare(revenueBdt: number): Promise<Mont
     revenueBdt: centsToNum(revenuePaisa),
     poolPaisa,
     poolBdt: centsToNum(poolPaisa),
+    carbonPoolPaisa,
+    carbonPoolBdt: centsToNum(carbonPoolPaisa),
+    opsPoolPaisa,
+    opsPoolBdt: centsToNum(opsPoolPaisa),
     totalCoinsSnapshotCents,
     eligibleUserCount: eligible.length,
     rows,
@@ -1807,16 +1813,27 @@ export async function adminListMonthlyShares(): Promise<MonthlyShareRecord[]> {
       .map((ds) => {
         const d = ds.data();
         const revP = Number(d.revenuePaisa || 0);
-        const poolP = Number(d.poolPaisa || 0);
+        const sharePct = Number(d.sharePct || 50);
+        const poolP = Number(d.poolPaisa ?? Math.floor((revP * sharePct) / 100));
+        const carbonPct = Number(d.carbonSharePct ?? (sharePct === 50 ? 30 : 0));
+        const carbonP = Number(d.carbonPoolPaisa ?? (sharePct === 50 ? Math.floor((revP * 30) / 100) : 0));
+        const opsPct = Number(d.opsSharePct ?? (sharePct === 50 ? 20 : Math.max(0, 100 - sharePct)));
+        const opsP = Number(d.opsPoolPaisa ?? Math.max(0, revP - poolP - carbonP));
         const distP = Number(d.distributedPaisa || 0);
         return {
           id: ds.id,
           monthKey: String(d.monthKey || ds.id),
           revenuePaisa: revP,
           revenueBdt: centsToNum(revP),
-          sharePct: Number(d.sharePct || 60),
+          sharePct,
           poolPaisa: poolP,
           poolBdt: centsToNum(poolP),
+          carbonSharePct: carbonPct,
+          carbonPoolPaisa: carbonP,
+          carbonPoolBdt: centsToNum(carbonP),
+          opsSharePct: opsPct,
+          opsPoolPaisa: opsP,
+          opsPoolBdt: centsToNum(opsP),
           distributedPaisa: distP,
           distributedBdt: centsToNum(distP),
           totalCoinsSnapshotCents: Number(d.totalCoinsSnapshotCents || 0),
@@ -1844,7 +1861,7 @@ export async function adminExecuteMonthlyShare(
   const shareRef = doc(db, 'monthly_shares', monthKey);
   const existing = await getDoc(shareRef);
   if (existing.exists()) {
-    throw new Error(`${monthKey} মাসের ৬০% ভাগ ইতিমধ্যেই অনুমোদিত হয়েছে। একই মাস দুবার ভাগ হবে না।`);
+    throw new Error(`${monthKey} মাসের ৫০/৩০/২০ ভাগ ইতিমধ্যেই অনুমোদিত হয়েছে। একই মাস দুবার ভাগ হবে না।`);
   }
 
   const preview = await adminPreviewMonthlyShare(revenueBdt);
@@ -1859,8 +1876,12 @@ export async function adminExecuteMonthlyShare(
     await setDoc(shareRef, {
       monthKey,
       revenuePaisa: preview.revenuePaisa,
-      sharePct: 60,
+      sharePct: 50,
       poolPaisa: preview.poolPaisa,
+      carbonSharePct: 30,
+      carbonPoolPaisa: preview.carbonPoolPaisa,
+      opsSharePct: 20,
+      opsPoolPaisa: preview.opsPoolPaisa,
       distributedPaisa,
       totalCoinsSnapshotCents: preview.totalCoinsSnapshotCents,
       eligibleUserCount: preview.eligibleUserCount,
@@ -1868,7 +1889,7 @@ export async function adminExecuteMonthlyShare(
       approvedAt: serverTimestamp(),
     });
 
-    // 2. Credit eligible users in BDT paisa with immutable bdt_ledger entry
+    // 2. Credit eligible users ONLY from the 50% user pool in BDT paisa with immutable bdt_ledger entry
     let batch = writeBatch(db);
     let ops = 0;
 
@@ -1891,7 +1912,7 @@ export async function adminExecuteMonthlyShare(
         balanceAfterPaisa: nextBdt,
         refType: 'monthly_share',
         refId: monthKey,
-        note: `${monthKey} মাসের ৬০% আয় ভাগের অংশ`,
+        note: `${monthKey} মাসের ৫০% ইউজার আয় ভাগের অংশ`,
         createdAt: serverTimestamp(),
       });
 
@@ -1910,9 +1931,15 @@ export async function adminExecuteMonthlyShare(
       monthKey,
       revenuePaisa: preview.revenuePaisa,
       revenueBdt: preview.revenueBdt,
-      sharePct: 60,
+      sharePct: 50,
       poolPaisa: preview.poolPaisa,
       poolBdt: preview.poolBdt,
+      carbonSharePct: 30,
+      carbonPoolPaisa: preview.carbonPoolPaisa,
+      carbonPoolBdt: preview.carbonPoolBdt,
+      opsSharePct: 20,
+      opsPoolPaisa: preview.opsPoolPaisa,
+      opsPoolBdt: preview.opsPoolBdt,
       distributedPaisa,
       distributedBdt: centsToNum(distributedPaisa),
       totalCoinsSnapshotCents: preview.totalCoinsSnapshotCents,

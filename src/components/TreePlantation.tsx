@@ -19,6 +19,8 @@ import {
   setNatureSoundEnabled,
 } from '../lib/natureAudio';
 import { WorldTreeMap } from './WorldTreeMap';
+import { AdBlockBanner } from './AdBlockBanner';
+import type { AdGuardResult } from '../lib/adBlockGuard';
 import type { TreeBonusLimits, TreeItem, TreeSpecies, TreeStage, UserProfile } from '../types';
 
 const bn = (n: number) => new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 2 }).format(n);
@@ -66,9 +68,19 @@ interface Props {
   user: UserProfile;
   notify: (s: string) => void;
   onRefreshMe: () => Promise<void>;
+  adGuard?: AdGuardResult | null;
+  adGuardChecking?: boolean;
+  onVerifyAdBlock?: (quietIfOk?: boolean) => Promise<boolean>;
 }
 
-export function TreePlantation({ user, notify, onRefreshMe }: Props) {
+export function TreePlantation({
+  user,
+  notify,
+  onRefreshMe,
+  adGuard = null,
+  adGuardChecking = false,
+  onVerifyAdBlock,
+}: Props) {
   const [species, setSpecies] = useState<TreeSpecies[]>([]);
   const [myTrees, setMyTrees] = useState<TreeItem[]>([]);
   const [limits, setLimits] = useState<TreeBonusLimits | null>(null);
@@ -223,6 +235,13 @@ export function TreePlantation({ user, notify, onRefreshMe }: Props) {
     if (busyId) return;
     setBusyId(`harvest:${tree.id}`);
     try {
+      if (onVerifyAdBlock) {
+        const ok = await onVerifyAdBlock(true);
+        if (!ok) {
+          notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন');
+          return;
+        }
+      }
       const res = await harvestTree(currentFbUser(), tree.id);
       playHarvestSound();
       triggerFx('harvest', tree.id);
@@ -275,6 +294,15 @@ export function TreePlantation({ user, notify, onRefreshMe }: Props) {
           )}
         </div>
       </div>
+
+      {onVerifyAdBlock && (
+        <AdBlockBanner
+          guard={adGuard}
+          checking={adGuardChecking}
+          onRecheck={() => void onVerifyAdBlock(false)}
+          context="গাছের Harvest কয়েন আয়"
+        />
+      )}
 
       <section className="panel tree-builder-panel">
         <div className="panel-head">
@@ -540,14 +568,17 @@ export function TreePlantation({ user, notify, onRefreshMe }: Props) {
                     {t.status !== 'harvested' && (
                       <button
                         type="button"
-                        className={liveCanHarvest ? 'harvest-ready-btn' : 'harvest-locked-btn'}
-                        disabled={!liveCanHarvest || busyId === `harvest:${t.id}`}
+                        className={liveCanHarvest && !adGuard?.blocked ? 'harvest-ready-btn' : 'harvest-locked-btn'}
+                        disabled={!liveCanHarvest || Boolean(adGuard?.blocked) || busyId === `harvest:${t.id}`}
                         onClick={() => void handleHarvest(t)}
+                        title={adGuard?.blocked ? 'কয়েন পেতে অ্যাডব্লকার বন্ধ করুন' : undefined}
                       >
                         {liveCanHarvest ? <CheckCircle2 size={14} /> : <Coins size={14} />}
                         {busyId === `harvest:${t.id}`
                           ? 'সংগ্রহ হচ্ছে...'
-                          : `Harvest (${bn(t.expectedHarvest)})`}
+                          : adGuard?.blocked
+                            ? 'অ্যাডব্লকার বন্ধ করুন'
+                            : `Harvest (${bn(t.expectedHarvest)})`}
                       </button>
                     )}
 

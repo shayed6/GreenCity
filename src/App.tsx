@@ -3,7 +3,7 @@ import {
   Leaf, LayoutDashboard, CircleHelp, Gift, TreePine, Wallet, Tv, Trophy,
   Target, UserRound, Menu, Bell, ChevronRight, Coins, Sprout,
   Play, CheckCircle2, ArrowUpRight, Copy, UserPlus,
-  Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Calculator
+  Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Calculator, Share2
 } from 'lucide-react';
 import {
   firebaseLogout,
@@ -37,6 +37,9 @@ import { AdminPanel } from './components/AdminPanel';
 import { CarbonCalculator } from './components/CarbonCalculator';
 import { TreePlantation } from './components/TreePlantation';
 import { TestAdModal } from './components/TestAdModal';
+import { AdBlockBanner } from './components/AdBlockBanner';
+import { AdBlockPopup } from './components/AdBlockPopup';
+import { checkAdBlocker, type AdGuardResult } from './lib/adBlockGuard';
 import { IronMindHub } from './ironmind/IronMindHub';
 import {
   REFERRAL_THRESHOLD_CENTS,
@@ -93,6 +96,9 @@ function App() {
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState('');
   const [tab, setTab] = useState('সব');
+  const [adGuard, setAdGuard] = useState<AdGuardResult | null>(null);
+  const [adGuardChecking, setAdGuardChecking] = useState(false);
+  const [adPopupOpen, setAdPopupOpen] = useState(false);
 
   const notify = useCallback((s: string) => {
     setToast(s);
@@ -112,6 +118,42 @@ function App() {
     void testFirestoreConnection();
     void loadConfig();
   }, [loadConfig]);
+
+  const verifyAdBlock = useCallback(async (quietIfOk = true): Promise<boolean> => {
+    setAdGuardChecking(true);
+    try {
+      const res = await checkAdBlocker();
+      setAdGuard(res);
+      if (res.blocked) {
+        setAdPopupOpen(true);
+        if (!quietIfOk) {
+          notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন');
+        }
+        return false;
+      }
+      setAdPopupOpen(false);
+      if (!quietIfOk) {
+        notify('অ্যাডব্লকার বন্ধ পাওয়া গেছে! এখন কয়েন আয় করতে পারবেন।');
+      }
+      return true;
+    } finally {
+      setAdGuardChecking(false);
+    }
+  }, [notify]);
+
+  const handleGuardResult = useCallback((res: AdGuardResult) => {
+    setAdGuard(res);
+    if (res.blocked) {
+      setAdPopupOpen(true);
+    } else {
+      setAdPopupOpen(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    void verifyAdBlock(true);
+  }, [user?.id, verifyAdBlock]);
 
   const refreshMe = useCallback(async (throwOnError = false) => {
     const fbUser = getFirebaseAuth()?.currentUser;
@@ -260,6 +302,11 @@ function App() {
   };
 
   const handleCheckIn = async () => {
+    const ok = await verifyAdBlock(true);
+    if (!ok) {
+      notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন');
+      return;
+    }
     try {
       const res = await claimDailyCheckin(requireCurrentFbUser());
       notify(`চেক-ইন সম্পন্ন! +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
@@ -335,13 +382,62 @@ function App() {
               </div>
             </div>
           )}
-          {page === 'home' && <Home user={user} summary={summary} config={config} onCheck={handleCheckIn} go={go} />}
-          {page === 'quiz' && <Quiz user={user} notify={notify} onRefreshMe={refreshMeVoid} />}
-          {page === 'scratch' && <Scratch user={user} summary={summary} config={config} notify={notify} onRefreshMe={refreshMeVoid} />}
-          {page === 'trees' && <TreePlantation user={user} notify={notify} onRefreshMe={refreshMeVoid} />}
+          {page === 'home' && (
+            <Home
+              user={user}
+              summary={summary}
+              config={config}
+              adGuard={adGuard}
+              adGuardChecking={adGuardChecking}
+              onVerifyAdBlock={verifyAdBlock}
+              onCheck={handleCheckIn}
+              go={go}
+            />
+          )}
+          {page === 'quiz' && (
+            <Quiz
+              user={user}
+              notify={notify}
+              onRefreshMe={refreshMeVoid}
+              adGuard={adGuard}
+              adGuardChecking={adGuardChecking}
+              onVerifyAdBlock={verifyAdBlock}
+            />
+          )}
+          {page === 'scratch' && (
+            <Scratch
+              user={user}
+              summary={summary}
+              config={config}
+              notify={notify}
+              onRefreshMe={refreshMeVoid}
+              adGuard={adGuard}
+              adGuardChecking={adGuardChecking}
+              onVerifyAdBlock={verifyAdBlock}
+              onGuardResult={handleGuardResult}
+            />
+          )}
+          {page === 'trees' && (
+            <TreePlantation
+              user={user}
+              notify={notify}
+              onRefreshMe={refreshMeVoid}
+              adGuard={adGuard}
+              adGuardChecking={adGuardChecking}
+              onVerifyAdBlock={verifyAdBlock}
+            />
+          )}
           {page === 'wallet' && <WalletPage user={user} notify={notify} onRefreshMe={refreshMeVoid} />}
           {page === 'tv' && <TV tab={tab} setTab={setTab} />}
-          {page === 'leaderboard' && <Leaderboard currentUserId={user.id} />}
+          {page === 'leaderboard' && (
+            <Leaderboard
+              currentUserId={user.id}
+              currentUserName={user.name}
+              currentUserCoins={user.coinBalance}
+              fallbackRank={summary?.rank}
+              notify={notify}
+            />
+          )}
           {page === 'missions' && <Missions user={user} summary={summary} notify={notify} />}
           {page === 'carbon' && <CarbonCalculator go={go} notify={notify} />}
           {page === 'ironmind' && <IronMindHub user={user} notify={notify} />}
@@ -361,6 +457,12 @@ function App() {
           </button>
         ))}
       </nav>
+      <AdBlockPopup
+        open={adPopupOpen && Boolean(adGuard?.blocked)}
+        checking={adGuardChecking}
+        onRecheck={() => void verifyAdBlock(false)}
+        onClose={() => setAdPopupOpen(false)}
+      />
       {toast && <div className="toast"><CheckCircle2 size={17} />{toast}</div>}
     </div>
   );
@@ -380,16 +482,20 @@ function PageHead({ tag, title, desc, action }: { tag: string; title: string; de
 }
 
 function Home({
-  user, summary, config, onCheck, go,
+  user, summary, config, adGuard, adGuardChecking, onVerifyAdBlock, onCheck, go,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
   config: AppConfig | null;
+  adGuard: AdGuardResult | null;
+  adGuardChecking: boolean;
+  onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
   onCheck: () => void;
   go: (p: Page) => void;
 }) {
   const coinParts = splitCoins(user.coinBalance);
   const checked = Boolean(summary?.checkedInToday);
+  const adBlocked = Boolean(adGuard?.blocked);
   const refPct = Math.min(100, Math.round((user.totalEarnedCents / REFERRAL_THRESHOLD_CENTS) * 100));
   return (
     <>
@@ -444,8 +550,22 @@ function Home({
         <div><span className="eyebrow">YOUR DAILY ACTIVITIES</span><h3>আজকের কার্যক্রম</h3></div>
         <button className="text-link" onClick={() => go('missions')}>সব দেখুন <ChevronRight size={16} /></button>
       </div>
+      <AdBlockBanner
+        guard={adGuard}
+        checking={adGuardChecking}
+        onRecheck={() => void onVerifyAdBlock(false)}
+      />
       <section className="activity-grid">
-        <Activity icon={<CalendarCheck />} tint="mint" title="ডেইলি চেক-ইন" sub="বাংলাদেশ সময় দিনে ১ বার" reward="০.২৫ কয়েন" button={checked ? 'আজ সম্পন্ন' : 'চেক-ইন করুন'} done={checked} onClick={onCheck} />
+        <Activity
+          icon={<CalendarCheck />}
+          tint="mint"
+          title="ডেইলি চেক-ইন"
+          sub="বাংলাদেশ সময় দিনে ১ বার"
+          reward="০.২৫ কয়েন"
+          button={checked ? 'আজ সম্পন্ন' : adBlocked ? 'অ্যাডব্লকার বন্ধ করুন' : 'চেক-ইন করুন'}
+          done={checked || adBlocked}
+          onClick={onCheck}
+        />
         <Activity icon={<CircleHelp />} tint="purple" title="দৈনিক কুইজ" sub="জ্ঞান বাড়ান, কয়েন জিতুন" reward="০.৫০ / সঠিক উত্তর" button="কুইজ খেলুন" onClick={() => go('quiz')} />
         <Activity icon={<Gift />} tint="peach" title="লাকি স্ক্র্যাচ" sub={summary?.scratchClaimedToday ? 'কাল আসুন' : 'অ্যাড শেষে স্ক্র্যাচ'} reward="০.২৫–৫ চক্র" button={summary?.scratchClaimedToday ? 'কাল আসুন' : 'স্ক্র্যাচ করুন'} done={summary?.scratchClaimedToday} onClick={() => go('scratch')} />
         <Activity icon={<TreePine />} tint="green" title="ট্রী প্ল্যান্টেশন" sub="ভার্চুয়ালি গাছ বড় করুন" reward="২× পর্যন্ত রিটার্ন" button="শুরু করুন" onClick={() => go('trees')} />
@@ -492,7 +612,16 @@ function Activity({ icon, tint, title, sub, reward, button, onClick, done }: { i
   );
 }
 
-function Quiz({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: string) => void; onRefreshMe: () => Promise<void> }) {
+function Quiz({
+  user, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock,
+}: {
+  user: UserProfile;
+  notify: (s: string) => void;
+  onRefreshMe: () => Promise<void>;
+  adGuard: AdGuardResult | null;
+  adGuardChecking: boolean;
+  onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
+}) {
   const [question, setQuestion] = useState<QuizQuestion | null>(null);
   const [answeredToday, setAnsweredToday] = useState(0);
   const [dailyLimit, setDailyLimit] = useState(100);
@@ -523,6 +652,11 @@ function Quiz({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: st
     if (!question || answer === null) return;
     setSubmitting(true);
     try {
+      const ok = await onVerifyAdBlock(true);
+      if (!ok) {
+        notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন');
+        return;
+      }
       const res = await submitQuizAnswer(requireCurrentFbUser(), question.id, answer);
       setFeedback({ isCorrect: res.isCorrect, explanation: res.explanation, reward: res.reward });
       notify(res.isCorrect ? `সঠিক উত্তর! +${bn(res.reward)} কয়েন অর্জিত` : 'উত্তরটি সঠিক নয়');
@@ -537,6 +671,12 @@ function Quiz({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: st
   return (
     <>
       <PageHead tag="DAILY KNOWLEDGE CHALLENGE" title="আজকের কুইজ" desc="প্রতিটি সঠিক উত্তরে ০.৫০ কয়েন Firestore লেজারে যুক্ত হয়।" />
+      <AdBlockBanner
+        guard={adGuard}
+        checking={adGuardChecking}
+        onRecheck={() => void onVerifyAdBlock(false)}
+        context="কুইজ থেকে কয়েন আয়"
+      />
       <div className="quiz-layout">
         <div className="panel quiz-panel">
           <div className="quiz-top">
@@ -571,8 +711,16 @@ function Quiz({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: st
                   <button className="primary-btn full" onClick={() => void loadNext()}>পরবর্তী প্রশ্ন <ArrowUpRight size={16} /></button>
                 </div>
               ) : (
-                <button className="primary-btn full" disabled={answer === null || submitting} onClick={() => void submitAnswer()}>
-                  {submitting ? 'যাচাই চলছে...' : 'উত্তর জমা দিন'} <ArrowUpRight size={16} />
+                <button
+                  className="primary-btn full"
+                  disabled={answer === null || submitting || Boolean(adGuard?.blocked)}
+                  onClick={() => void submitAnswer()}
+                >
+                  {submitting
+                    ? 'যাচাই চলছে...'
+                    : adGuard?.blocked
+                      ? 'কয়েন পেতে অ্যাডব্লকার বন্ধ করুন'
+                      : 'উত্তর জমা দিন'} <ArrowUpRight size={16} />
                 </button>
               )}
             </>
@@ -592,13 +740,17 @@ function Quiz({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: st
 }
 
 function Scratch({
-  user, summary, config, notify, onRefreshMe,
+  user, summary, config, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock, onGuardResult,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
   config: AppConfig | null;
   notify: (s: string) => void;
   onRefreshMe: () => Promise<void>;
+  adGuard: AdGuardResult | null;
+  adGuardChecking: boolean;
+  onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
+  onGuardResult: (res: AdGuardResult) => void;
 }) {
   const [adOpen, setAdOpen] = useState(false);
   const [adDone, setAdDone] = useState(false);
@@ -606,16 +758,38 @@ function Scratch({
   const claimed = Boolean(summary?.scratchClaimedToday);
   const reward = summary?.scratchRewardToday;
   const currentIdx = user.scratchIndex % 10;
+  const adBlocked = Boolean(adGuard?.blocked);
 
-  const startAd = () => {
+  const startAd = async () => {
     if (claimed || busy) return;
-    setAdOpen(true);
+    setBusy(true);
+    try {
+      const ok = await onVerifyAdBlock(true);
+      if (!ok) {
+        setAdDone(false);
+        setAdOpen(false);
+        notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন (আপনার দিনের স্ক্র্যাচ নষ্ট হয়নি)');
+        return;
+      }
+      setAdDone(false);
+      setAdOpen(true);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleAdCancel = () => {
+  const handleAdCancel = (reason?: 'cancelled' | 'blocked' | 'timeout' | 'failed') => {
     setAdOpen(false);
     setAdDone(false);
-    notify('বিজ্ঞাপন মাঝে বন্ধ করায় কোনো কয়েন যোগ হয়নি।');
+    if (reason === 'blocked') {
+      notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন। আপনার দিনের স্ক্র্যাচ নষ্ট হয়নি।');
+    } else if (reason === 'timeout') {
+      notify('বিজ্ঞাপন লোড টাইমআউট হয়েছে। কোনো কয়েন যোগ হয়নি এবং দিনের স্ক্র্যাচ নষ্ট হয়নি।');
+    } else if (reason === 'failed') {
+      notify('বিজ্ঞাপন লোড ব্যর্থ হয়েছে। কোনো কয়েন যোগ হয়নি এবং দিনের স্ক্র্যাচ নষ্ট হয়নি।');
+    } else {
+      notify('বিজ্ঞাপন মাঝে বন্ধ করায় কোনো কয়েন যোগ হয়নি। দিনের স্ক্র্যাচ নষ্ট হয়নি।');
+    }
   };
 
   const handleAdComplete = async () => {
@@ -628,12 +802,18 @@ function Scratch({
     if (claimed || busy || !adDone) return;
     setBusy(true);
     try {
+      const ok = await onVerifyAdBlock(true);
+      if (!ok) {
+        setAdDone(false);
+        notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন (আপনার দিনের স্ক্র্যাচ নষ্ট হয়নি)');
+        return;
+      }
       const res = await claimDailyScratch(requireCurrentFbUser(), true);
       setAdDone(false);
       notify(`অভিনন্দন! চক্র পুরস্কার +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
       await onRefreshMe();
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'স্ক্র্যাচ কার্ড দাবি ব্যর্থ');
+      notify(e instanceof Error ? e.message : 'স্ক্র্যাচ কার্ড দাবি ব্যর্থ (দিনের স্ক্র্যাচ নষ্ট হয়নি)');
     } finally {
       setBusy(false);
     }
@@ -645,6 +825,12 @@ function Scratch({
         tag="DAILY REWARD CYCLE • BANGLADESH TIME"
         title="লাকি স্ক্র্যাচ কার্ড"
         desc="দিনে ১ বার সুযোগ। বিজ্ঞাপন পুরো শেষ হলে স্ক্র্যাচ কার্ড খুলবে এবং নির্দিষ্ট চক্র অনুযায়ী কয়েন পাবেন।"
+      />
+      <AdBlockBanner
+        guard={adGuard}
+        checking={adGuardChecking}
+        onRecheck={() => void onVerifyAdBlock(false)}
+        context="স্ক্র্যাচ কার্ডের কয়েন আয়"
       />
       <div className="scratch-wrap">
         <div className="scratch-card">
@@ -669,13 +855,19 @@ function Scratch({
           {claimed ? (
             <button type="button" disabled>কাল আসুন</button>
           ) : adDone ? (
-            <button type="button" onClick={() => void claim()} disabled={busy}>
-              {busy ? 'খোলা হচ্ছে...' : 'স্ক্র্যাচ করে কয়েন নিন'}
+            <button type="button" onClick={() => void claim()} disabled={busy || adBlocked}>
+              {busy ? 'খোলা হচ্ছে...' : adBlocked ? 'অ্যাডব্লকার বন্ধ করুন' : 'স্ক্র্যাচ করে কয়েন নিন'}
             </button>
           ) : (
-            <button type="button" onClick={startAd}>
+            <button type="button" onClick={() => void startAd()} disabled={busy || adBlocked}>
               <Play size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              {config?.testAdsEnabled ? 'টেস্ট অ্যাড দেখে স্ক্র্যাচ করুন' : 'অ্যাড দেখে স্ক্র্যাচ করুন'}
+              {busy
+                ? 'যাচাই হচ্ছে...'
+                : adBlocked
+                  ? 'কয়েন পেতে অ্যাডব্লকার বন্ধ করুন'
+                  : config?.testAdsEnabled
+                    ? 'টেস্ট অ্যাড দেখে স্ক্র্যাচ করুন'
+                    : 'অ্যাড দেখে স্ক্র্যাচ করুন'}
             </button>
           )}
         </div>
@@ -713,6 +905,7 @@ function Scratch({
         isTestMode={config?.testAdsEnabled !== false}
         onComplete={() => void handleAdComplete()}
         onCancel={handleAdCancel}
+        onGuardResult={onGuardResult}
       />
     </>
   );
@@ -783,12 +976,12 @@ function WalletPage({ user, notify, onRefreshMe }: { user: UserProfile; notify: 
 
   return (
     <>
-      <PageHead tag="YOUR REWARD CENTER" title="আমার ওয়ালেট" desc="Firestore অপরিবর্তনীয় কয়েন লেজার, মাসিক ৬০% আয় ভাগ, রিচার্জ এবং ডোনেশন।" />
+      <PageHead tag="YOUR REWARD CENTER" title="আমার ওয়ালেট" desc="Firestore অপরিবর্তনীয় কয়েন লেজার, মাসিক ৫০/৩০/২০ আয় ভাগ, রিচার্জ এবং ডোনেশন।" />
       <div className="wallet-grid">
         <div className="wallet-main">
           <span>মোট কয়েন ব্যালেন্স</span>
           <div className="wallet-balance"><Coins size={27} /> {bn(user.coinBalance)}</div>
-          <p>রূপান্তর হার: {bn(wallet?.coinsPerBdt || 100)} কয়েন = ৳১ (মাসিক ৬০% আয় ভাগের হিসাব অ্যাডমিন অনুমোদন করেন)</p>
+          <p>রূপান্তর হার: {bn(wallet?.coinsPerBdt || 100)} কয়েন = ৳১ (মাসিক আয়ের ৫০% ইউজাররা, ৩০% কার্বন ও বৃক্ষরোপণে, ২০% সার্ভার ও রক্ষণাবেক্ষণে)</p>
           <div className="wallet-bottom">
             <span><i /> মোট অর্জিত কয়েন: {bn(user.totalEarnedBalance)}</span>
             <span>{wallet?.currentMonth || ''}</span>
@@ -797,7 +990,7 @@ function WalletPage({ user, notify, onRefreshMe }: { user: UserProfile; notify: 
         <div className="cash-card">
           <div className="stat-top"><span>টাকা ব্যালেন্স (BDT)</span><span className="stat-icon mint"><Wallet /></span></div>
           <strong>৳ {bn(user.bdtBalance)}</strong>
-          <p>মাসিক ৬০% আয় ভাগের পর উত্তোলনযোগ্য</p>
+          <p>মাসিক ৫০% ইউজার আয় ভাগের পর উত্তোলনযোগ্য</p>
           <button className="primary-btn full" onClick={() => setActiveForm('recharge')}>রিচার্জ করুন <ArrowUpRight size={15} /></button>
         </div>
       </div>
@@ -818,8 +1011,8 @@ function WalletPage({ user, notify, onRefreshMe }: { user: UserProfile; notify: 
         </div>
         <div className="use-card">
           <div className="activity-icon green"><TreePine /></div>
-          <h4>মাসিক ৬০% আয় ভাগ</h4>
-          <p>অ্যাডমিন অনুমোদনের পর আপনার BDT ব্যালেন্সে যোগ হবে</p>
+          <h4>মাসিক ৫০% ইউজার ভাগ</h4>
+          <p>মোট আয়ের ৫০% কয়েন অনুযায়ী (৩০% বৃক্ষরোপণ, ২০% সার্ভার)</p>
           <button onClick={() => void load()}>হিসাব রিফ্রেশ <ChevronRight /></button>
         </div>
       </div>
@@ -951,21 +1144,103 @@ function TV({ tab, setTab }: { tab: string; setTab: (s: string) => void }) {
   );
 }
 
-function Leaderboard({ currentUserId }: { currentUserId: string }) {
+function Leaderboard({
+  currentUserId,
+  currentUserName,
+  currentUserCoins,
+  fallbackRank,
+  notify,
+}: {
+  currentUserId: string;
+  currentUserName: string;
+  currentUserCoins: number;
+  fallbackRank?: number;
+  notify: (s: string) => void;
+}) {
   const [leaders, setLeaders] = useState<LeaderEntry[]>([]);
+  const [shareOpen, setShareOpen] = useState(false);
+
   useEffect(() => {
     void loadLeaderboard().then(setLeaders).catch(() => {});
   }, []);
+
   const top = leaders.slice(0, 3);
+  const myEntry = leaders.find((l) => l.id === currentUserId);
+  const myRank = myEntry?.rank ?? fallbackRank ?? 1;
+  const myCoins = myEntry?.coinBalance ?? currentUserCoins;
+  const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://greencity.app';
+  const shareText = `আমি GreenCity লিডারবোর্ডে #${bn(myRank)} অবস্থানে আছি (${bn(myCoins)} কয়েন)! 🌿 আপনিও কুইজ, স্ক্র্যাচ ও গাছ লাগিয়ে সবুজ ভবিষ্যৎ গড়ুন।`;
+
+  const encodedText = encodeURIComponent(shareText);
+  const encodedUrl = encodeURIComponent(shareUrl);
+  const encodedCombo = encodeURIComponent(`${shareText} ${shareUrl}`);
+
+  const handleShare = async () => {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `GreenCity লিডারবোর্ড — #${bn(myRank)}`,
+          text: shareText,
+          url: shareUrl,
+        });
+        notify('লিডারবোর্ড র‍্যাংক সফলভাবে শেয়ার হয়েছে!');
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+    setShareOpen(true);
+  };
+
+  const copyShareText = async () => {
+    const full = `${shareText}\n${shareUrl}`;
+    try {
+      await navigator.clipboard.writeText(full);
+      notify('শেয়ার টেক্সট কপি হয়েছে! এখন যেকোনো সোশ্যাল মিডিয়ায় পেস্ট করুন।');
+    } catch {
+      notify('কপি করা যায়নি, নিচের টেক্সট ম্যানুয়ালি কপি করুন।');
+    }
+  };
+
   return (
     <>
-      <PageHead tag="COMMUNITY RANKING" title="লিডারবোর্ড" desc="সর্বাধিক কয়েন অর্জনকারী সবুজ যোদ্ধাদের তালিকা (ইমেইল গোপন রাখা হয়)।" />
+      <PageHead
+        tag="COMMUNITY RANKING"
+        title="লিডারবোর্ড"
+        desc="সর্বাধিক কয়েন অর্জনকারী সবুজ যোদ্ধাদের তালিকা (ইমেইল গোপন রাখা হয়)।"
+        action={
+          <button type="button" className="primary-btn leader-share-btn" onClick={() => void handleShare()}>
+            <Share2 size={15} /> শেয়ার
+          </button>
+        }
+      />
       <div className="leader-hero">
         <Trophy size={34} />
         <h2>সেরা পরিবেশ যোদ্ধা</h2>
         <p>প্রতিদিন কুইজ, চেক-ইন ও গাছ লাগিয়ে তালিকার শীর্ষে উঠুন।</p>
+        <div className="leader-my-bar">
+          <span>আপনার অবস্থান: <b>#{bn(myRank)}</b> • <b>{bn(myCoins)}</b> কয়েন</span>
+          <button type="button" className="leader-hero-share-btn" onClick={() => void handleShare()}>
+            <Share2 size={13} /> র‍্যাংক শেয়ার করুন
+          </button>
+        </div>
         {top.length > 0 && (
           <div className="podium">
+            <div className="podium-backdrop" aria-hidden="true">
+              <i className="podium-aura podium-aura-main" />
+              <i className="podium-aura podium-aura-left" />
+              <i className="podium-aura podium-aura-right" />
+              <span className="podium-particle p1" />
+              <span className="podium-particle p2" />
+              <span className="podium-particle p3" />
+              <span className="podium-particle p4" />
+              <span className="podium-particle p5" />
+              <span className="podium-particle p6" />
+              <span className="podium-particle p7" />
+              <span className="podium-particle p8" />
+            </div>
             {top[1] && (
               <div className="podium-card second">
                 <span className="podium-medal">🥈</span>
@@ -999,6 +1274,73 @@ function Leaderboard({ currentUserId }: { currentUserId: string }) {
           </div>
         ))}
       </div>
+
+      {shareOpen && (
+        <div className="test-ad-backdrop share-modal-backdrop" role="dialog" aria-modal="true" aria-label="র‍্যাংক শেয়ার করুন">
+          <div className="share-modal">
+            <div className="test-ad-top">
+              <span className="tag"><Share2 size={12} /> র‍্যাংক শেয়ার করুন</span>
+              <button type="button" className="test-ad-close" onClick={() => setShareOpen(false)} aria-label="বন্ধ করুন">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="share-preview-card">
+              <div className="share-rank-pill">#{bn(myRank)}</div>
+              <div>
+                <strong>{currentUserName}</strong>
+                <small>{bn(myCoins)} কয়েন • GreenCity লিডারবোর্ড</small>
+              </div>
+            </div>
+
+            <p className="share-preview-text">{shareText}</p>
+
+            <div className="share-social-grid">
+              <a
+                className="share-social-btn fb"
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}&quote=${encodedText}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Facebook
+              </a>
+              <a
+                className="share-social-btn wa"
+                href={`https://wa.me/?text=${encodedCombo}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                WhatsApp
+              </a>
+              <a
+                className="share-social-btn x"
+                href={`https://twitter.com/intent/tweet?text=${encodedText}&url=${encodedUrl}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                X (Twitter)
+              </a>
+              <a
+                className="share-social-btn tg"
+                href={`https://t.me/share/url?url=${encodedUrl}&text=${encodedText}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Telegram
+              </a>
+            </div>
+
+            <div className="share-modal-actions">
+              <button type="button" className="primary-btn full" onClick={() => void copyShareText()}>
+                <Copy size={15} /> টেক্সট কপি করুন
+              </button>
+              <button type="button" className="table-btn" onClick={() => setShareOpen(false)}>
+                বন্ধ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

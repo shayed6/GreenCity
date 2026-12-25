@@ -370,8 +370,245 @@
 .test-ad-countdown{font-size:12.5px;font-weight:700;color:#0f6c42;margin-bottom:8px}
 .test-ad-bar{height:9px;margin:0}
 .test-ad-actions{display:flex;justify-content:center}
+.test-ad-stage.is-error{
+  background:radial-gradient(circle at 50% 0%,#fff0ec,#fffaf8);
+  border-color:#f3cbc2;
+}
+.test-ad-icon.error{
+  background:linear-gradient(145deg,#c93e2e,#e05e45);
+  box-shadow:0 10px 22px rgba(201,62,46,.24);
+}
+.test-ad-safe-note{
+  margin-top:8px;
+  padding:8px 11px;
+  border-radius:10px;
+  background:#effaf2;
+  border:1px solid #cce6d3;
+  color:#17613d;
+  font-size:10.5px;
+  font-weight:600;
+}
+.test-ad-error-btns{
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  gap:8px;
+  width:100%;
+}
 
-/* === Referral Card, Monthly 60% Preview & Danger Zone === */
+/* === AdBlocker Protection Banner === */
+.adblock-banner{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  padding:14px 17px;
+  margin-bottom:16px;
+  border-radius:16px;
+  background:linear-gradient(120deg,#fff4ee,#fffaf6);
+  border:1px solid #f2cec0;
+  color:#7a2e1a;
+  box-shadow:0 8px 22px rgba(122,46,26,.08);
+}
+.adblock-banner.compact{
+  padding:11px 13px;
+  gap:10px;
+}
+.adblock-banner-icon{
+  width:42px;
+  height:42px;
+  border-radius:12px;
+  display:grid;
+  place-items:center;
+  flex-shrink:0;
+  background:linear-gradient(145deg,#d64b34,#eb714f);
+  color:#fff;
+  box-shadow:0 8px 18px rgba(214,75,52,.22);
+}
+.adblock-banner-copy{flex:1;min-width:0}
+.adblock-banner-copy strong{display:block;font-size:13px;color:#6c2210}
+.adblock-banner-copy p{margin:3px 0 0;font-size:11.2px;color:#8a4734;line-height:1.58}
+.adblock-banner-actions{flex-shrink:0}
+.adblock-retry-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:9px 14px;
+  border-radius:11px;
+  background:linear-gradient(135deg,#0d6b45,#17925b);
+  color:#fff;
+  font-size:11.5px;
+  font-weight:700;
+  box-shadow:0 6px 14px rgba(13,107,69,.2);
+  transition:transform .16s ease,opacity .16s ease;
+}
+.adblock-retry-btn:hover:not(:disabled){transform:translateY(-1px)}
+.adblock-retry-btn:disabled{opacity:.65;cursor:not-allowed}
+.spin{animation:gcSpin .9s linear infinite}
+@keyframes gcSpin{to{transform:rotate(360deg)}}
+@media(max-width:680px){
+  .adblock-banner{flex-direction:column;align-items:flex-start}
+  .adblock-banner-actions{width:100%}
+  .adblock-retry-btn{width:100%;justify-content:center}
+}
+
+/* === AdBlocker Popup Modal === */
+.adblock-popup-backdrop{z-index:80}
+.adblock-popup-modal{
+  width:min(440px,100%);
+  border-radius:22px;
+  background:#fff;
+  border:1px solid #f0d0c5;
+  box-shadow:0 28px 68px rgba(42,14,8,.34);
+  padding:20px;
+  display:grid;
+  gap:14px;
+}
+.adblock-popup-top{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.adblock-popup-badge{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 11px;
+  border-radius:999px;
+  background:#fff1ec;
+  border:1px solid #f2cec0;
+  color:#a8341c;
+  font-size:11px;
+  font-weight:700;
+}
+.adblock-popup-body{
+  text-align:center;
+  padding:18px 14px;
+  border-radius:16px;
+  background:radial-gradient(circle at 50% 0%,#fff2ec,#fffaf7);
+  border:1px solid #f5d8ce;
+}
+.adblock-popup-icon{
+  width:64px;
+  height:64px;
+  margin:0 auto 10px;
+  border-radius:18px;
+  display:grid;
+  place-items:center;
+  background:linear-gradient(145deg,#c93e2e,#e56a4c);
+  color:#fff;
+  box-shadow:0 10px 22px rgba(201,62,46,.24);
+}
+.adblock-popup-body h3{margin:0 0 6px;font-size:19px;color:#5f1f10}
+.adblock-popup-lead{margin:0 0 12px;font-size:12px;color:#6c3b2c;line-height:1.6}
+.adblock-split-list{
+  list-style:none;
+  margin:0 0 12px;
+  padding:0;
+  display:grid;
+  gap:7px;
+  text-align:left;
+}
+.adblock-split-list li{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  padding:9px 11px;
+  border-radius:11px;
+  font-size:12px;
+  font-weight:700;
+  background:#fff;
+  border:1px solid #eedad2;
+  color:#2b3a32;
+}
+.adblock-split-list .split-ico{
+  width:28px;
+  height:28px;
+  border-radius:8px;
+  display:grid;
+  place-items:center;
+  flex-shrink:0;
+}
+.adblock-split-list li.split-user .split-ico{background:#e3f6ea;color:#0f6c42}
+.adblock-split-list li.split-carbon .split-ico{background:#e8f4ff;color:#1d6fa5}
+.adblock-split-list li.split-ops .split-ico{background:#fff3e0;color:#b2620f}
+.adblock-popup-note{
+  margin:10px 0 0;
+  font-size:10.6px;
+  color:#7a4f42;
+  line-height:1.55;
+}
+.adblock-popup-actions{
+  display:flex;
+  flex-wrap:wrap;
+  gap:9px;
+  justify-content:center;
+}
+.adblock-popup-actions .adblock-retry-btn,
+.adblock-popup-actions .adblock-close-btn{
+  flex:1;
+  min-width:140px;
+  justify-content:center;
+  padding:10px 14px;
+  border-radius:11px;
+}
+
+/* === 50 / 30 / 20 Revenue Split Visual === */
+.revenue-split-bar{
+  display:flex;
+  width:100%;
+  height:10px;
+  border-radius:999px;
+  overflow:hidden;
+  background:#eef3ef;
+  gap:2px;
+}
+.revenue-split-bar span{display:block;height:100%;transition:width .35s ease}
+.revenue-split-bar .seg-user{background:linear-gradient(90deg,#0f7b4c,#27b272)}
+.revenue-split-bar .seg-carbon{background:linear-gradient(90deg,#1d78b5,#44a3de)}
+.revenue-split-bar .seg-ops{background:linear-gradient(90deg,#d9821e,#f1ab45)}
+.revenue-live-split{
+  display:grid;
+  gap:9px;
+  padding:12px;
+  border-radius:14px;
+  background:#f5fbf6;
+  border:1px solid #d2e8d7;
+}
+.revenue-split-cards{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:8px;
+}
+.split-stat{
+  padding:10px 12px;
+  border-radius:11px;
+  background:#fff;
+  border:1px solid #dce9df;
+}
+.split-stat span{display:block;font-size:10.5px;color:#587062;margin-bottom:3px}
+.split-stat b{font-size:15px}
+.split-stat.user b{color:#0f6c42}
+.split-stat.carbon b{color:#1d6fa5}
+.split-stat.ops b{color:#b2620f}
+.mini-stat-row{
+  display:flex;
+  flex-wrap:wrap;
+  gap:10px 18px;
+  padding:9px 12px;
+  margin-bottom:12px;
+  border-radius:10px;
+  background:#fff;
+  border:1px solid #d9e9dd;
+  font-size:11.5px;
+  color:#415b4c;
+}
+@media(max-width:680px){
+  .revenue-split-cards{grid-template-columns:1fr}
+}
+
+/* === Referral Card, Monthly 50/30/20 Preview & Danger Zone === */
 .referral-card .panel-head{gap:10px;flex-wrap:wrap}
 .monthly-preview-box{
   margin-top:16px;
@@ -401,8 +638,91 @@
   }
 }
 
+.leader-hero{
+  position:relative;
+  overflow:hidden;
+}
+.leader-hero > *{
+  position:relative;
+  z-index:1;
+}
+.podium{
+  position:relative;
+  isolation:isolate;
+}
+.podium-backdrop{
+  position:absolute;
+  inset:-68px -54px 0;
+  pointer-events:none;
+  z-index:0;
+}
+.podium-aura{
+  position:absolute;
+  border-radius:50%;
+  filter:blur(10px);
+  animation:podiumAuraPulse 5.2s ease-in-out infinite;
+}
+.podium-aura-main{
+  width:270px;
+  height:270px;
+  left:50%;
+  bottom:8px;
+  transform:translateX(-50%);
+  background:radial-gradient(circle, rgba(255,214,88,.46) 0%, rgba(242,188,61,.22) 38%, rgba(242,188,61,0) 72%);
+}
+.podium-aura-left{
+  width:170px;
+  height:170px;
+  left:10%;
+  bottom:0;
+  animation-delay:-1.7s;
+  background:radial-gradient(circle, rgba(246,204,96,.28) 0%, rgba(214,178,76,.12) 45%, rgba(214,178,76,0) 72%);
+}
+.podium-aura-right{
+  width:170px;
+  height:170px;
+  right:10%;
+  bottom:0;
+  animation-delay:-3.1s;
+  background:radial-gradient(circle, rgba(235,180,82,.26) 0%, rgba(206,154,68,.11) 45%, rgba(206,154,68,0) 72%);
+}
+.podium-particle{
+  position:absolute;
+  border-radius:50%;
+  background:radial-gradient(circle, #fffdf0 0%, #ffd866 55%, rgba(242,184,48,0) 100%);
+  box-shadow:0 0 10px rgba(255,211,92,.75), 0 0 20px rgba(236,178,46,.35);
+  opacity:0;
+  animation:podiumParticleFloat 4.8s ease-in-out infinite;
+}
+.podium-particle.p1{width:7px;height:7px;left:18%;bottom:26px;animation-duration:4.6s;animation-delay:0s}
+.podium-particle.p2{width:5px;height:5px;left:28%;bottom:60px;animation-duration:5.4s;animation-delay:-1.1s}
+.podium-particle.p3{width:8px;height:8px;left:43%;bottom:38px;animation-duration:5.0s;animation-delay:-2.3s}
+.podium-particle.p4{width:6px;height:6px;left:50%;bottom:84px;animation-duration:4.4s;animation-delay:-0.7s}
+.podium-particle.p5{width:7px;height:7px;left:57%;bottom:44px;animation-duration:5.6s;animation-delay:-3.2s}
+.podium-particle.p6{width:5px;height:5px;left:70%;bottom:66px;animation-duration:4.9s;animation-delay:-1.8s}
+.podium-particle.p7{width:6px;height:6px;left:80%;bottom:24px;animation-duration:5.2s;animation-delay:-2.9s}
+.podium-particle.p8{width:4px;height:4px;left:37%;bottom:102px;animation-duration:4.7s;animation-delay:-3.7s}
+@keyframes podiumAuraPulse{
+  0%,100%{opacity:.78;transform:translateX(-50%) scale(.96)}
+  50%{opacity:1;transform:translateX(-50%) scale(1.06)}
+}
+.podium-aura-left,.podium-aura-right{
+  animation-name:podiumSideAuraPulse;
+}
+@keyframes podiumSideAuraPulse{
+  0%,100%{opacity:.7;transform:scale(.95)}
+  50%{opacity:1;transform:scale(1.08)}
+}
+@keyframes podiumParticleFloat{
+  0%{opacity:0;transform:translateY(10px) scale(.6)}
+  25%{opacity:.85}
+  65%{opacity:.6;transform:translateY(-38px) scale(1.08)}
+  100%{opacity:0;transform:translateY(-72px) scale(.45)}
+}
+
 .podium .podium-card{
   position:relative;
+  z-index:1;
   transform-origin:bottom center;
   opacity:0;
   animation:podiumScaleIn .58s cubic-bezier(.22,1,.36,1) forwards;
@@ -414,7 +734,7 @@
 .podium .podium-card.first{
   animation-delay:.04s;
   z-index:2;
-  box-shadow:0 12px 26px rgba(196,149,38,.22);
+  box-shadow:0 12px 28px rgba(196,149,38,.28), 0 0 24px rgba(255,212,92,.25);
 }
 .podium .podium-card.second{animation-delay:.14s}
 .podium .podium-card.third{animation-delay:.24s}
@@ -861,6 +1181,121 @@
     animation:none;
   }
   .im-breath-ring,.im-week-track i{transition:none}
+  .podium-aura,.podium-particle,.spin{animation:none}
+  .podium-particle{opacity:.35}
+}
+
+/* === Leaderboard Share Button & Modal === */
+.leader-share-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  white-space:nowrap;
+}
+.leader-my-bar{
+  position:relative;
+  z-index:2;
+  display:inline-flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:center;
+  gap:10px 14px;
+  margin-top:12px;
+  padding:8px 14px;
+  border-radius:999px;
+  background:rgba(255,255,255,.14);
+  border:1px solid rgba(255,255,255,.26);
+  font-size:12px;
+  color:#f2fbf5;
+  backdrop-filter:blur(6px);
+}
+.leader-hero-share-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:5px 12px;
+  border-radius:999px;
+  background:#fff;
+  color:#0e6742;
+  font-size:11px;
+  font-weight:700;
+  transition:transform .16s ease,box-shadow .16s ease;
+}
+.leader-hero-share-btn:hover{transform:translateY(-1px);box-shadow:0 6px 14px rgba(0,0,0,.18)}
+.share-modal-backdrop{z-index:75}
+.share-modal{
+  width:min(420px,100%);
+  border-radius:22px;
+  background:#fff;
+  border:1px solid #d5e8da;
+  box-shadow:0 26px 64px rgba(8,42,26,.34);
+  padding:20px;
+  display:grid;
+  gap:14px;
+}
+.share-preview-card{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:14px;
+  border-radius:15px;
+  background:linear-gradient(135deg,#0d6b45,#1c985e);
+  color:#fff;
+}
+.share-rank-pill{
+  width:52px;
+  height:52px;
+  border-radius:14px;
+  display:grid;
+  place-items:center;
+  flex-shrink:0;
+  background:rgba(255,255,255,.2);
+  border:1px solid rgba(255,255,255,.35);
+  font-size:20px;
+  font-weight:800;
+}
+.share-preview-card strong{display:block;font-size:15px}
+.share-preview-card small{color:#d7f6e2;font-size:11.5px}
+.share-preview-text{
+  margin:0;
+  padding:11px 13px;
+  border-radius:12px;
+  background:#f4faf6;
+  border:1px solid #d7e8dc;
+  color:#274434;
+  font-size:11.8px;
+  line-height:1.6;
+}
+.share-social-grid{
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:8px;
+}
+.share-social-btn{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:10px 12px;
+  border-radius:11px;
+  color:#fff;
+  font-size:12px;
+  font-weight:700;
+  text-decoration:none;
+  transition:transform .16s ease,opacity .16s ease;
+}
+.share-social-btn:hover{transform:translateY(-1px);opacity:.94}
+.share-social-btn.fb{background:#1877f2}
+.share-social-btn.wa{background:#1da851}
+.share-social-btn.x{background:#14171a}
+.share-social-btn.tg{background:#229ed9}
+.share-modal-actions{
+  display:flex;
+  gap:8px;
+  align-items:center;
+}
+.share-modal-actions .primary-btn{flex:1;justify-content:center}
+@media(max-width:480px){
+  .share-social-grid{grid-template-columns:1fr}
 }
 
 

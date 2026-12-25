@@ -67,7 +67,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
   const [questions, setQuestions] = useState<AdminQuizQuestion[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // Monthly 60% revenue share state
+  // Monthly 50/30/20 revenue share state
   const [month, setMonth] = useState('');
   const [revenueBdt, setRevenueBdt] = useState('');
   const [sharePreview, setSharePreview] = useState<MonthlySharePreview | null>(null);
@@ -258,7 +258,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
     try {
       const pv = await adminPreviewMonthlyShare(Number(revenueBdt));
       setSharePreview(pv);
-      notify(`হিসাব প্রস্তুত: ৬০% পুল = ৳${bn(pv.poolBdt)} (${bnInt(pv.eligibleUserCount)} জন ইউজার)`);
+      notify(`হিসাব প্রস্তুত: ৫০% ইউজার ৳${bn(pv.poolBdt)} • ৩০% কার্বন ৳${bn(pv.carbonPoolBdt)} • ২০% সার্ভার ৳${bn(pv.opsPoolBdt)}`);
     } catch (err) {
       setSharePreview(null);
       notify(err instanceof Error ? err.message : 'হিসাব তৈরি করা যায়নি');
@@ -272,7 +272,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
     setShareBusy(true);
     try {
       const rec = await adminExecuteMonthlyShare(adminUid, month, Number(revenueBdt));
-      notify(`${rec.monthKey} মাসের ৬০% ভাগ সম্পন্ন: ৳${bn(rec.distributedBdt)} বিতরণ হয়েছে`);
+      notify(`${rec.monthKey} মাসের ৫০% ইউজার ভাগ সম্পন্ন: ৳${bn(rec.distributedBdt)} বিতরণ হয়েছে`);
       setSharePreview(null);
       setRevenueBdt('');
       await loadTab('monthly');
@@ -411,7 +411,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
         <div>
           <span className="eyebrow">ADMINISTRATION • FIREBASE SPARK</span>
           <h2>অ্যাডমিন প্যানেল</h2>
-          <p>ব্যবহারকারী, গাছ, রেফারেল অনুমোদন, মাসিক ৬০% আয় ভাগ, টেস্ট কয়েন রিসেট ও কুইজ ব্যাংক।</p>
+          <p>ব্যবহারকারী, গাছ, রেফারেল অনুমোদন, মাসিক ৫০/৩০/২০ আয় ভাগ, টেস্ট কয়েন রিসেট ও কুইজ ব্যাংক।</p>
         </div>
         <button className="primary-btn" onClick={() => void loadTab(tab)} disabled={loading}>
           <RefreshCw size={15} /> রিফ্রেশ
@@ -424,7 +424,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
           ['users', 'ব্যবহারকারী'],
           ['trees', 'গাছ ব্যবস্থাপনা'],
           ['referrals', 'রেফারেল অনুমোদন'],
-          ['monthly', 'মাসিক ৬০% ভাগ'],
+          ['monthly', 'মাসিক ৫০/৩০/২০'],
           ['ledger', 'কয়েন লেজার'],
           ['settings', 'সেটিংস ও রিসেট'],
           ['recharges', 'রিচার্জ কিউ'],
@@ -582,12 +582,19 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
         </div>
       )}
 
-      {tab === 'monthly' && (
+      {tab === 'monthly' && (() => {
+        const liveRevPaisa = Math.round(Number(revenueBdt || 0) * 100);
+        const hasLiveRev = Number.isFinite(liveRevPaisa) && liveRevPaisa >= 100;
+        const liveUserPaisa = hasLiveRev ? Math.floor((liveRevPaisa * 50) / 100) : 0;
+        const liveCarbonPaisa = hasLiveRev ? Math.floor((liveRevPaisa * 30) / 100) : 0;
+        const liveOpsPaisa = hasLiveRev ? liveRevPaisa - liveUserPaisa - liveCarbonPaisa : 0;
+
+        return (
         <div className="admin-trees-stack">
           <div className="panel">
-            <span className="eyebrow">MONTHLY 60% REVENUE SHARE • IMMUTABLE PER MONTH</span>
-            <h3><Calculator size={17} /> মাসিক আয় লিখুন ও ৬০% ভাগের হিসাব দেখুন</h3>
-            <p className="muted">মাসিক মোট আয় (৳) লিখুন → ৬০% ভাগের তালিকা যাচাই করুন → অনুমোদন দিন। একই মাস (YYYY-MM) Firestore Rules অনুযায়ী কখনোই দুবার ভাগ হবে না।</p>
+            <span className="eyebrow">MONTHLY 50 / 30 / 20 REVENUE SHARE • IMMUTABLE PER MONTH</span>
+            <h3><Calculator size={17} /> মাসিক আয় লিখুন ও ৫০/৩০/২০ ভাগ দেখুন</h3>
+            <p className="muted">মাসিক মোট আয় (৳) লিখলেই তিনটি ভাগ (৫০% ইউজার, ৩০% কার্বন ও বৃক্ষরোপণ, ২০% রক্ষণাবেক্ষণ ও সার্ভার) দেখাবে। কয়েন অনুযায়ী শুধু ৫০% ইউজার পুল বণ্টন হবে এবং একই মাস (YYYY-MM) কখনোই দুবার ভাগ হবে না।</p>
             <form onSubmit={handlePreviewShare} className="gc-form admin-form">
               <div className="admin-row-2">
                 <label>
@@ -599,8 +606,33 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                   <input type="number" min={1} step="0.01" value={revenueBdt} onChange={(e) => setRevenueBdt(e.target.value)} placeholder="যেমন: 10000" required />
                 </label>
               </div>
+
+              {hasLiveRev && (
+                <div className="revenue-live-split">
+                  <div className="revenue-split-cards">
+                    <div className="split-stat user">
+                      <span>৫০% পাবেন ইউজাররা (বণ্টনযোগ্য)</span>
+                      <b>৳{bn(liveUserPaisa / 100)}</b>
+                    </div>
+                    <div className="split-stat carbon">
+                      <span>৩০% কার্বন ও বৃক্ষরোপণ</span>
+                      <b>৳{bn(liveCarbonPaisa / 100)}</b>
+                    </div>
+                    <div className="split-stat ops">
+                      <span>২০% রক্ষণাবেক্ষণ ও সার্ভার</span>
+                      <b>৳{bn(liveOpsPaisa / 100)}</b>
+                    </div>
+                  </div>
+                  <div className="revenue-split-bar" aria-hidden="true">
+                    <span className="seg-user" style={{ width: '50%' }} />
+                    <span className="seg-carbon" style={{ width: '30%' }} />
+                    <span className="seg-ops" style={{ width: '20%' }} />
+                  </div>
+                </div>
+              )}
+
               <button type="submit" className="primary-btn" disabled={shareBusy}>
-                <Sparkles size={15} /> {shareBusy ? 'হিসাব হচ্ছে...' : '৬০% ভাগের হিসাব দেখুন'}
+                <Sparkles size={15} /> {shareBusy ? 'হিসাব হচ্ছে...' : '৫০/৩০/২০ ভাগের হিসাব দেখুন'}
               </button>
             </form>
 
@@ -608,21 +640,27 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
               <div className="monthly-preview-box">
                 <div className="stats-grid admin-stats" style={{ marginBottom: 12 }}>
                   <div className="stat-card">
-                    <div className="stat-top"><span>মোট আয়</span></div>
+                    <div className="stat-top"><span>মোট আয় (১০০%)</span></div>
                     <strong>৳{bn(sharePreview.revenueBdt)}</strong>
                   </div>
                   <div className="stat-card">
-                    <div className="stat-top"><span>৬০% পুল (বিতরণযোগ্য)</span></div>
+                    <div className="stat-top"><span>৫০% ইউজার পুল (বণ্টনযোগ্য)</span></div>
                     <strong className="green-text">৳{bn(sharePreview.poolBdt)}</strong>
                   </div>
                   <div className="stat-card">
-                    <div className="stat-top"><span>মোট কয়েন স্ন্যাপশট</span></div>
-                    <strong>{bn(sharePreview.totalCoinsSnapshotCents / 100)}</strong>
+                    <div className="stat-top"><span>৩০% কার্বন ও বৃক্ষরোপণ</span></div>
+                    <strong>৳{bn(sharePreview.carbonPoolBdt)}</strong>
                   </div>
                   <div className="stat-card">
-                    <div className="stat-top"><span>যোগ্য ব্যবহারকারী</span></div>
-                    <strong>{bnInt(sharePreview.eligibleUserCount)}</strong>
+                    <div className="stat-top"><span>২০% রক্ষণাবেক্ষণ ও সার্ভার</span></div>
+                    <strong>৳{bn(sharePreview.opsPoolBdt)}</strong>
                   </div>
+                </div>
+
+                <div className="mini-stat-row">
+                  <span>মোট কয়েন স্ন্যাপশট: <b>{bn(sharePreview.totalCoinsSnapshotCents / 100)}</b></span>
+                  <span>যোগ্য ব্যবহারকারী: <b>{bnInt(sharePreview.eligibleUserCount)} জন</b></span>
+                  <span>কয়েন অনুযায়ী বণ্টন হবে: <b className="green-text">শুধু ৫০% (৳{bn(sharePreview.poolBdt)})</b></span>
                 </div>
 
                 {sharePreview.rows.length === 0 ? (
@@ -635,7 +673,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                           <tr>
                             <th>নাম / ইমেইল</th>
                             <th>কয়েন</th>
-                            <th>প্রাপ্য অংশ (৬০% থেকে)</th>
+                            <th>প্রাপ্য অংশ (৫০% ইউজার পুল থেকে)</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -655,7 +693,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                       disabled={shareBusy}
                       onClick={() => void handleApproveShare()}
                     >
-                      <CheckCircle2 size={16} /> {shareBusy ? 'অনুমোদন হচ্ছে...' : `${month} মাসের ৬০% ভাগ অনুমোদন ও বিতরণ করুন`}
+                      <CheckCircle2 size={16} /> {shareBusy ? 'অনুমোদন হচ্ছে...' : `${month} মাসের ৫০% ইউজার ভাগ অনুমোদন ও বিতরণ করুন`}
                     </button>
                   </>
                 )}
@@ -674,9 +712,11 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                     <tr>
                       <th>মাস</th>
                       <th>মোট আয়</th>
-                      <th>৬০% পুল</th>
+                      <th>ইউজার ভাগ</th>
+                      <th>৩০% কার্বন</th>
+                      <th>২০% সার্ভার</th>
                       <th>বিতরণকৃত</th>
-                      <th>ইউজার সংখ্যা</th>
+                      <th>ইউজার</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -684,7 +724,9 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                       <tr key={h.id}>
                         <td><b>{h.monthKey}</b></td>
                         <td>৳{bn(h.revenueBdt)}</td>
-                        <td>৳{bn(h.poolBdt)}</td>
+                        <td>৳{bn(h.poolBdt)} ({bnInt(h.sharePct)}%)</td>
+                        <td>৳{bn(h.carbonPoolBdt)}</td>
+                        <td>৳{bn(h.opsPoolBdt)}</td>
                         <td><b className="green-text">৳{bn(h.distributedBdt)}</b></td>
                         <td>{bnInt(h.eligibleUserCount)}</td>
                       </tr>
@@ -695,7 +737,8 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {tab === 'trees' && (
         <div className="admin-trees-stack">

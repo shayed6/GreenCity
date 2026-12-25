@@ -529,23 +529,31 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ===== 4. MONTHLY 60% SHARE (immutable per YYYY-MM — same month cannot be divided twice) =====
+    // ===== 4. MONTHLY 50/30/20 SHARE (immutable per YYYY-MM — same month cannot be divided twice) =====
     match /monthly_shares/{monthKey} {
       allow get, list: if isAdmin();
       allow create: if isAdmin()
         && monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
         && incoming().keys().hasAll([
-          'monthKey', 'revenuePaisa', 'sharePct', 'poolPaisa', 'distributedPaisa',
-          'totalCoinsSnapshotCents', 'eligibleUserCount', 'approvedBy', 'approvedAt'
+          'monthKey', 'revenuePaisa', 'sharePct', 'poolPaisa',
+          'carbonSharePct', 'carbonPoolPaisa', 'opsSharePct', 'opsPoolPaisa',
+          'distributedPaisa', 'totalCoinsSnapshotCents', 'eligibleUserCount',
+          'approvedBy', 'approvedAt'
         ])
         && incoming().keys().hasOnly([
-          'monthKey', 'revenuePaisa', 'sharePct', 'poolPaisa', 'distributedPaisa',
-          'totalCoinsSnapshotCents', 'eligibleUserCount', 'approvedBy', 'approvedAt'
+          'monthKey', 'revenuePaisa', 'sharePct', 'poolPaisa',
+          'carbonSharePct', 'carbonPoolPaisa', 'opsSharePct', 'opsPoolPaisa',
+          'distributedPaisa', 'totalCoinsSnapshotCents', 'eligibleUserCount',
+          'approvedBy', 'approvedAt'
         ])
         && incoming().monthKey == monthKey
         && incoming().revenuePaisa is int && incoming().revenuePaisa >= 100
-        && incoming().sharePct == 60
-        && incoming().poolPaisa is int && incoming().poolPaisa == math.floor(incoming().revenuePaisa * 60 / 100)
+        && incoming().sharePct == 50
+        && incoming().poolPaisa is int && incoming().poolPaisa == math.floor(incoming().revenuePaisa * 50 / 100)
+        && incoming().carbonSharePct == 30
+        && incoming().carbonPoolPaisa is int && incoming().carbonPoolPaisa == math.floor(incoming().revenuePaisa * 30 / 100)
+        && incoming().opsSharePct == 20
+        && incoming().opsPoolPaisa is int && incoming().opsPoolPaisa == incoming().revenuePaisa - incoming().poolPaisa - incoming().carbonPoolPaisa
         && incoming().distributedPaisa is int && incoming().distributedPaisa <= incoming().poolPaisa
         && incoming().totalCoinsSnapshotCents is int && incoming().totalCoinsSnapshotCents > 0
         && incoming().eligibleUserCount is int && incoming().eligibleUserCount > 0
