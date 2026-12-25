@@ -13,6 +13,9 @@ import {
   type Auth,
   type User,
 } from 'firebase/auth';
+import { getFirestore, doc, getDocFromServer, type Firestore } from 'firebase/firestore';
+
+export const ADMIN_EMAIL = 'shayedafride@gmail.com';
 
 const DEFAULT_FIREBASE_CONFIG = {
   apiKey: 'AIzaSyDbzhvA7OJR1AoD1XxGPg4mnnCIL5v0l54',
@@ -43,20 +46,111 @@ export const isFirebaseClientConfigured = Boolean(
 
 let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
+let dbInstance: Firestore | null = null;
 
-export function getFirebaseAuth(): Auth | null {
+function ensureApp(): FirebaseApp | null {
   if (!isFirebaseClientConfigured) return null;
   if (!appInstance) {
     appInstance = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   }
+  return appInstance;
+}
+
+export function getFirebaseAuth(): Auth | null {
+  const app = ensureApp();
+  if (!app) return null;
   if (!authInstance) {
-    authInstance = getAuth(appInstance);
+    authInstance = getAuth(app);
   }
   return authInstance;
 }
 
+export function getFirestoreDb(): Firestore | null {
+  const app = ensureApp();
+  if (!app) return null;
+  if (!dbInstance) {
+    dbInstance = getFirestore(app);
+  }
+  return dbInstance;
+}
+
 export function getFirebaseProjectIdClient(): string {
   return firebaseConfig.projectId;
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string;
+    email?: string | null;
+    emailVerified?: boolean;
+    isAnonymous?: boolean;
+  };
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const info: FirestoreErrorInfo = {
+    error: rawMessage,
+    operationType,
+    path,
+    authInfo: {
+      userId: user?.uid,
+      email: user?.email,
+      emailVerified: user?.emailVerified,
+      isAnonymous: user?.isAnonymous,
+    },
+  };
+  console.error('Firestore Error:', JSON.stringify(info));
+  throw new Error(friendlyFirestoreError(error));
+}
+
+export function friendlyFirestoreError(err: unknown): string {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  switch (code) {
+    case 'permission-denied':
+      return 'Firestore অনুমতি নেই (Missing or insufficient permissions): Firebase Console (greencity-b0670) → Firestore Database → Rules-এ firestore.rules ফাইলটি পেস্ট করে Publish করুন এবং ইমেইল ভেরিফাই আছে কি না দেখুন।';
+    case 'unavailable':
+      return 'Firestore সার্ভারে সংযোগ পাওয়া যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।';
+    case 'failed-precondition':
+      return 'অপারেশনটি সম্পন্ন করা যায়নি। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।';
+    case 'already-exists':
+      return 'এই রেকর্ডটি ইতিমধ্যেই সংরক্ষিত আছে।';
+    case 'not-found':
+      return 'প্রয়োজনীয় তথ্য ডাটাবেসে পাওয়া যায়নি।';
+    case 'aborted':
+      return 'একসাথে একাধিক রিকোয়েস্ট আসায় ট্রানজ্যাকশন বাতিল হয়েছে। আবার চেষ্টা করুন।';
+    default:
+      return err instanceof Error ? err.message : 'ডাটাবেস অপারেশন ব্যর্থ হয়েছে।';
+  }
+}
+
+export async function testFirestoreConnection(): Promise<boolean> {
+  const db = getFirestoreDb();
+  if (!db) return false;
+  try {
+    await getDocFromServer(doc(db, 'app_config', 'settings'));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('offline')) {
+      console.warn('Firestore appears offline.');
+      return false;
+    }
+    return true;
+  }
 }
 
 export function friendlyFirebaseError(err: unknown): string {

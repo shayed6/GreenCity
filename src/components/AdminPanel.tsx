@@ -1,24 +1,61 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
-  ShieldAlert, Users, Coins, Wallet, CheckCircle2, XCircle, Plus, Trash2, RefreshCw, Calculator, BookOpen, SlidersHorizontal
+  Users, Coins, Wallet, CheckCircle2, XCircle, Plus, Trash2, RefreshCw, Calculator,
+  BookOpen, SlidersHorizontal, TreePine, Link2, UserPlus, Sparkles, Database
 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
-import type {
-  AdminLedgerData, AdminOverview, AdminQuizQuestion, AdminSettings, FraudEventItem, RedemptionItem, UserProfile
+import {
+  adminAddQuiz,
+  adminDeleteQuiz,
+  adminExecuteMonthlyShare,
+  adminGetOverview,
+  adminGetSettings,
+  adminListAllTrees,
+  adminListLedgers,
+  adminListMonthlyShares,
+  adminListQuiz,
+  adminListRedemptions,
+  adminListReferrals,
+  adminListUsers,
+  adminPreviewMonthlyShare,
+  adminResetTestCoins,
+  adminReviewRedemption,
+  adminReviewReferral,
+  adminSaveSettings,
+  adminSaveSpecies,
+  adminSeedDefaults,
+  adminToggleBan,
+  adminUpdateTree,
+  listTreeSpecies,
+} from '../lib/firestore';
+import {
+  REFERRAL_BONUS_CENTS,
+  REFERRAL_THRESHOLD_CENTS,
+  type AdminLedgerData,
+  type AdminOverview,
+  type AdminQuizQuestion,
+  type AdminSettings,
+  type AdminTreeItem,
+  type MonthlySharePreview,
+  type MonthlyShareRecord,
+  type RedemptionItem,
+  type ReferralRecord,
+  type TreeSpecies,
+  type UserProfile,
 } from '../types';
 
 const bn = (n: number) => new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 2 }).format(n);
 const bnInt = (n: number) => new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 0 }).format(n);
 
 interface Props {
+  adminUid: string;
   notify: (s: string) => void;
   onRefreshMe: () => Promise<void>;
   onConfigUpdated?: () => Promise<void>;
 }
 
-type AdminTab = 'overview' | 'users' | 'ledger' | 'settings' | 'recharges' | 'settlement' | 'quiz' | 'fraud';
+type AdminTab = 'overview' | 'users' | 'trees' | 'referrals' | 'monthly' | 'ledger' | 'settings' | 'recharges' | 'quiz';
 
-export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
+export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: Props) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
@@ -26,22 +63,43 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
   const [ledgerUserFilter, setLedgerUserFilter] = useState('');
   const [rewardSettings, setRewardSettings] = useState<AdminSettings | null>(null);
   const [recharges, setRecharges] = useState<RedemptionItem[]>([]);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [questions, setQuestions] = useState<AdminQuizQuestion[]>([]);
-  const [fraud, setFraud] = useState<FraudEventItem[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // Reward settings form (integer minor units: 1 coin = 100 units)
-  const [sDaily, setSDaily] = useState('25');
-  const [sQuiz, setSQuiz] = useState('50');
+  // Monthly 60% revenue share state
+  const [month, setMonth] = useState('');
+  const [revenueBdt, setRevenueBdt] = useState('');
+  const [sharePreview, setSharePreview] = useState<MonthlySharePreview | null>(null);
+  const [shareHistory, setShareHistory] = useState<MonthlyShareRecord[]>([]);
+  const [shareBusy, setShareBusy] = useState(false);
+
+  // Tree plantation admin state
+  const [treeSpeciesList, setTreeSpeciesList] = useState<TreeSpecies[]>([]);
+  const [plantedTrees, setPlantedTrees] = useState<AdminTreeItem[]>([]);
+  const [dailyBonusCap, setDailyBonusCap] = useState('2000');
+  const [perTreeBonusCap, setPerTreeBonusCap] = useState('1000');
+  const [editingSpeciesId, setEditingSpeciesId] = useState<string | null>(null);
+  const [spName, setSpName] = useState('');
+  const [spEmoji, setSpEmoji] = useState('🌱');
+  const [spDesc, setSpDesc] = useState('');
+  const [spPlantCost, setSpPlantCost] = useState('200');
+  const [spWaterCost, setSpWaterCost] = useState('25');
+  const [spReqWaters, setSpReqWaters] = useState('4');
+  const [spRealHours, setSpRealHours] = useState('48');
+  const [spCooldownMin, setSpCooldownMin] = useState('60');
+  const [spImageUrl, setSpImageUrl] = useState('');
+  const [spActive, setSpActive] = useState(true);
+  const [treePhotoDrafts, setTreePhotoDrafts] = useState<Record<string, string>>({});
+
+  // Settings state
   const [sQuizLimit, setSQuizLimit] = useState('100');
-  const [sScratchMin, setSScratchMin] = useState('25');
-  const [sScratchMax, setSScratchMax] = useState('500');
   const [sRate, setSRate] = useState('100');
   const [sMinRecharge, setSMinRecharge] = useState('20');
-
-  // Settlement runner
-  const [month, setMonth] = useState('');
-  const [rate, setRate] = useState('100');
+  const [sTestAds, setSTestAds] = useState(true);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [seedBusy, setSeedBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   // New quiz form
   const [qCat, setQCat] = useState('পরিবেশ ও প্রকৃতি');
@@ -53,42 +111,54 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
   const loadTab = useCallback(async (active: AdminTab, userIdOverride?: string) => {
     setLoading(true);
     try {
-      if (active === 'overview' || active === 'settlement') {
-        const d = await apiRequest<AdminOverview>('/api/admin/overview');
+      if (active === 'overview') {
+        const d = await adminGetOverview();
         setOverview(d);
         setMonth((m) => m || d.currentMonth);
-        setRate(String(d.coinsPerBdt));
       } else if (active === 'users') {
-        const d = await apiRequest<{ users: UserProfile[] }>('/api/admin/users');
-        setUsersList(d.users);
+        setUsersList(await adminListUsers());
+      } else if (active === 'trees') {
+        const [spList, tList, st] = await Promise.all([
+          listTreeSpecies(false),
+          adminListAllTrees(),
+          adminGetSettings(),
+        ]);
+        setTreeSpeciesList(spList);
+        setPlantedTrees(tList);
+        setDailyBonusCap(String(st.treeDailyBonusLimitCents));
+        setPerTreeBonusCap(String(st.treeMaxBonusPerTreeCents));
+        setRewardSettings(st);
+        const drafts: Record<string, string> = {};
+        for (const tr of tList) drafts[tr.id] = tr.photoUrl || '';
+        setTreePhotoDrafts(drafts);
+      } else if (active === 'referrals') {
+        setReferrals(await adminListReferrals());
+      } else if (active === 'monthly') {
+        const [ov, hist] = await Promise.all([adminGetOverview(), adminListMonthlyShares()]);
+        setOverview(ov);
+        setMonth((m) => m || ov.currentMonth);
+        setShareHistory(hist);
       } else if (active === 'ledger') {
         const targetUid = userIdOverride !== undefined ? userIdOverride : ledgerUserFilter;
-        const qs = targetUid ? `?userId=${encodeURIComponent(targetUid)}&limit=100` : '?limit=100';
         const [uRes, lRes] = await Promise.all([
-          apiRequest<{ users: UserProfile[] }>('/api/admin/users'),
-          apiRequest<AdminLedgerData>(`/api/admin/ledger${qs}`),
+          adminListUsers(),
+          adminListLedgers(targetUid || undefined),
         ]);
-        setUsersList(uRes.users);
+        setUsersList(uRes);
         setLedger(lRes);
       } else if (active === 'settings') {
-        const s = await apiRequest<AdminSettings>('/api/admin/settings');
+        const s = await adminGetSettings();
         setRewardSettings(s);
-        setSDaily(String(s.dailyCheckinCoinCents));
-        setSQuiz(String(s.quizRewardCoinCents));
         setSQuizLimit(String(s.quizDailyLimit));
-        setSScratchMin(String(s.scratchMinCoinCents));
-        setSScratchMax(String(s.scratchMaxCoinCents));
         setSRate(String(s.coinsPerBdt));
         setSMinRecharge(String(s.minRechargeBdt));
+        setDailyBonusCap(String(s.treeDailyBonusLimitCents));
+        setPerTreeBonusCap(String(s.treeMaxBonusPerTreeCents));
+        setSTestAds(s.testAdsEnabled);
       } else if (active === 'recharges') {
-        const d = await apiRequest<{ redemptions: RedemptionItem[] }>('/api/admin/redemptions');
-        setRecharges(d.redemptions);
+        setRecharges(await adminListRedemptions());
       } else if (active === 'quiz') {
-        const d = await apiRequest<{ questions: AdminQuizQuestion[] }>('/api/admin/quiz');
-        setQuestions(d.questions);
-      } else if (active === 'fraud') {
-        const d = await apiRequest<{ events: FraudEventItem[] }>('/api/admin/fraud');
-        setFraud(d.events);
+        setQuestions(await adminListQuiz());
       }
     } catch (e) {
       notify(e instanceof Error ? e.message : 'অ্যাডমিন ডেটা লোড করা যায়নি');
@@ -103,10 +173,7 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
 
   const toggleBan = async (u: UserProfile) => {
     try {
-      await apiRequest(`/api/admin/users/${u.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isBanned: !u.isBanned, banReason: !u.isBanned ? 'Admin moderation' : '' }),
-      });
+      await adminToggleBan(u.id, !u.isBanned);
       notify(u.isBanned ? 'ব্যবহারকারী পুনরায় সক্রিয় হয়েছে' : 'ব্যবহারকারী স্থগিত করা হয়েছে');
       await loadTab('users');
     } catch (e) {
@@ -122,33 +189,108 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
   const saveRewardSettings = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const updated = await apiRequest<AdminSettings>('/api/admin/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          dailyCheckinCoinCents: Number(sDaily),
-          quizRewardCoinCents: Number(sQuiz),
-          quizDailyLimit: Number(sQuizLimit),
-          scratchMinCoinCents: Number(sScratchMin),
-          scratchMaxCoinCents: Number(sScratchMax),
-          coinsPerBdt: Number(sRate),
-          minRechargeBdt: Number(sMinRecharge),
-        }),
+      await adminSaveSettings({
+        dailyCheckinCoinCents: 25,
+        quizRewardCoinCents: 50,
+        quizDailyLimit: Number(sQuizLimit),
+        coinsPerBdt: Number(sRate),
+        minRechargeBdt: Number(sMinRecharge),
+        treeDailyBonusLimitCents: Number(dailyBonusCap),
+        treeMaxBonusPerTreeCents: Number(perTreeBonusCap),
+        testAdsEnabled: sTestAds,
       });
-      setRewardSettings(updated);
-      notify('রিওয়ার্ডের মান সফলভাবে সার্ভারে সংরক্ষিত হয়েছে');
+      notify('সেটিংস Firestore-এ সংরক্ষিত হয়েছে');
       if (onConfigUpdated) await onConfigUpdated();
+      await loadTab('settings');
       await onRefreshMe();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'সেটিংস সংরক্ষণ ব্যর্থ');
     }
   };
 
-  const reviewRecharge = async (id: string, status: 'approved' | 'paid' | 'rejected') => {
+  const handleResetTestCoins = async () => {
+    setResetBusy(true);
     try {
-      await apiRequest(`/api/admin/redemptions/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status, adminNote: status === 'rejected' ? 'যাচাইয়ে বাতিল (টাকা রিফান্ড)' : `Admin marked ${status}` }),
-      });
+      const res = await adminResetTestCoins();
+      setConfirmReset(false);
+      notify(`রিসেট সম্পন্ন: ${bnInt(res.resetUsers)} জন ইউজারের ${bn(res.wipedCoinsCents / 100)} টেস্ট কয়েন মুছে ফেলা হয়েছে`);
+      await onRefreshMe();
+      await loadTab('settings');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'টেস্ট কয়েন রিসেট ব্যর্থ');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleSeedDefaults = async () => {
+    setSeedBusy(true);
+    try {
+      await adminSeedDefaults();
+      notify('ডিফল্ট গাছ, কুইজ, ডোনেশন সংস্থা, টিভি চ্যানেল ও সেটিংস সিড সম্পন্ন!');
+      if (onConfigUpdated) await onConfigUpdated();
+      await loadTab(tab);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'সিড ব্যর্থ');
+    } finally {
+      setSeedBusy(false);
+    }
+  };
+
+  const handleReferralReview = async (rec: ReferralRecord, status: 'approved' | 'rejected') => {
+    try {
+      await adminReviewReferral(adminUid, rec.friendUid, status);
+      notify(
+        status === 'approved'
+          ? `অনুমোদিত! রেফারকারী +${bn(REFERRAL_BONUS_CENTS / 100)} কয়েন পেয়েছেন`
+          : 'রেফারেলটি বাতিল করা হয়েছে'
+      );
+      await loadTab('referrals');
+      await onRefreshMe();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'রেফারেল যাচাই ব্যর্থ');
+    }
+  };
+
+  const handlePreviewShare = async (e: FormEvent) => {
+    e.preventDefault();
+    setShareBusy(true);
+    try {
+      const pv = await adminPreviewMonthlyShare(Number(revenueBdt));
+      setSharePreview(pv);
+      notify(`হিসাব প্রস্তুত: ৬০% পুল = ৳${bn(pv.poolBdt)} (${bnInt(pv.eligibleUserCount)} জন ইউজার)`);
+    } catch (err) {
+      setSharePreview(null);
+      notify(err instanceof Error ? err.message : 'হিসাব তৈরি করা যায়নি');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const handleApproveShare = async () => {
+    if (!sharePreview || !month) return;
+    setShareBusy(true);
+    try {
+      const rec = await adminExecuteMonthlyShare(adminUid, month, Number(revenueBdt));
+      notify(`${rec.monthKey} মাসের ৬০% ভাগ সম্পন্ন: ৳${bn(rec.distributedBdt)} বিতরণ হয়েছে`);
+      setSharePreview(null);
+      setRevenueBdt('');
+      await loadTab('monthly');
+      await onRefreshMe();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'মাসিক ভাগ অনুমোদন ব্যর্থ');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const reviewRecharge = async (r: RedemptionItem, status: 'approved' | 'paid' | 'rejected') => {
+    try {
+      await adminReviewRedemption(
+        r,
+        status,
+        status === 'rejected' ? 'যাচাইয়ে বাতিল (টাকা রিফান্ড)' : `Admin marked ${status}`
+      );
       notify(`রিচার্জ স্ট্যাটাস: ${status}`);
       await loadTab('recharges');
       await onRefreshMe();
@@ -157,31 +299,10 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
     }
   };
 
-  const runSettlement = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await apiRequest<{ month: string; settledUsers: number; totalBdtCredited: number; coinsPerBdt: number }>(
-        '/api/admin/settlements/run',
-        {
-          method: 'POST',
-          body: JSON.stringify({ month, coinsPerBdt: Number(rate) }),
-        }
-      );
-      notify(`সেটেলমেন্ট সম্পন্ন: ${res.settledUsers} জন ব্যবহারকারী, ৳${bn(res.totalBdtCredited)}`);
-      await loadTab('settlement');
-      await onRefreshMe();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'সেটেলমেন্ট ব্যর্থ');
-    }
-  };
-
   const addQuestion = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await apiRequest('/api/admin/quiz', {
-        method: 'POST',
-        body: JSON.stringify({ category: qCat, question: qText, options: qOpts, correctIndex: qCorrect, explanation: qExp }),
-      });
+      await adminAddQuiz({ category: qCat, question: qText, options: qOpts, correctIndex: qCorrect, explanation: qExp });
       notify('নতুন কুইজ প্রশ্ন যুক্ত হয়েছে');
       setQText('');
       setQOpts(['', '', '', '']);
@@ -192,23 +313,95 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
     }
   };
 
-  const deactivateQuestion = async (id: string) => {
+  const removeQuestion = async (id: string) => {
     try {
-      await apiRequest(`/api/admin/quiz/${id}`, { method: 'DELETE' });
-      notify('প্রশ্নটি নিষ্ক্রিয় করা হয়েছে');
+      await adminDeleteQuiz(id);
+      notify('প্রশ্নটি মুছে ফেলা হয়েছে');
       await loadTab('quiz');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'ব্যর্থ');
     }
   };
 
-  const resolveFraud = async (id: string) => {
+  const resetSpeciesForm = () => {
+    setEditingSpeciesId(null);
+    setSpName('');
+    setSpEmoji('🌱');
+    setSpDesc('');
+    setSpPlantCost('200');
+    setSpWaterCost('25');
+    setSpReqWaters('4');
+    setSpRealHours('48');
+    setSpCooldownMin('60');
+    setSpImageUrl('');
+    setSpActive(true);
+  };
+
+  const startEditSpecies = (sp: TreeSpecies) => {
+    setEditingSpeciesId(sp.id);
+    setSpName(sp.name);
+    setSpEmoji(sp.emoji);
+    setSpDesc(sp.description);
+    setSpPlantCost(String(sp.plantCostCents));
+    setSpWaterCost(String(sp.waterCostCents));
+    setSpReqWaters(String(sp.requiredWaters));
+    setSpRealHours(String(sp.realGrowthHours));
+    setSpCooldownMin(String(sp.waterCooldownMinutes));
+    setSpImageUrl(sp.imageUrl || '');
+    setSpActive(sp.isActive !== false);
+  };
+
+  const saveTreeLimits = async (e: FormEvent) => {
+    e.preventDefault();
     try {
-      await apiRequest(`/api/admin/fraud/${id}/resolve`, { method: 'POST' });
-      notify('ফ্রড অ্যালার্ট সমাধান হিসেবে চিহ্নিত হয়েছে');
-      await loadTab('fraud');
+      const cur = rewardSettings || (await adminGetSettings());
+      await adminSaveSettings({
+        dailyCheckinCoinCents: 25,
+        quizRewardCoinCents: 50,
+        quizDailyLimit: cur.quizDailyLimit,
+        coinsPerBdt: cur.coinsPerBdt,
+        minRechargeBdt: cur.minRechargeBdt,
+        treeDailyBonusLimitCents: Number(dailyBonusCap),
+        treeMaxBonusPerTreeCents: Number(perTreeBonusCap),
+        testAdsEnabled: cur.testAdsEnabled,
+      });
+      notify('গাছের বোনাস সীমা সংরক্ষিত হয়েছে');
+      await loadTab('trees');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'ব্যর্থ');
+      notify(err instanceof Error ? err.message : 'বোনাস সীমা সংরক্ষণ ব্যর্থ');
+    }
+  };
+
+  const saveSpecies = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await adminSaveSpecies(editingSpeciesId, {
+        name: spName,
+        emoji: spEmoji,
+        description: spDesc,
+        plantCostCents: Number(spPlantCost),
+        waterCostCents: Number(spWaterCost),
+        requiredWaters: Number(spReqWaters),
+        realGrowthHours: Number(spRealHours),
+        waterCooldownMinutes: Number(spCooldownMin),
+        imageUrl: spImageUrl.trim() || null,
+        isActive: spActive,
+      });
+      notify(editingSpeciesId ? 'গাছের ধরন আপডেট হয়েছে' : 'নতুন গাছের ধরন যুক্ত হয়েছে');
+      resetSpeciesForm();
+      await loadTab('trees');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'গাছের ধরন সংরক্ষণ ব্যর্থ');
+    }
+  };
+
+  const updatePlantedTree = async (tree: AdminTreeItem, patch: { isRealPlanted?: boolean; photoUrl?: string | null }) => {
+    try {
+      await adminUpdateTree(tree.id, patch);
+      notify('গাছের তথ্য আপডেট হয়েছে');
+      await loadTab('trees');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'আপডেট ব্যর্থ');
     }
   };
 
@@ -216,9 +409,9 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
     <>
       <div className="page-head">
         <div>
-          <span className="eyebrow">ADMINISTRATION • LEDGER CONTROL</span>
+          <span className="eyebrow">ADMINISTRATION • FIREBASE SPARK</span>
           <h2>অ্যাডমিন প্যানেল</h2>
-          <p>ব্যবহারকারী, মোবাইল রিচার্জ, মাসিক সেটেলমেন্ট, কুইজ ব্যাংক ও ফ্রড মনিটরিং।</p>
+          <p>ব্যবহারকারী, গাছ, রেফারেল অনুমোদন, মাসিক ৬০% আয় ভাগ, টেস্ট কয়েন রিসেট ও কুইজ ব্যাংক।</p>
         </div>
         <button className="primary-btn" onClick={() => void loadTab(tab)} disabled={loading}>
           <RefreshCw size={15} /> রিফ্রেশ
@@ -229,12 +422,13 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
         {([
           ['overview', 'ওভারভিউ'],
           ['users', 'ব্যবহারকারী'],
+          ['trees', 'গাছ ব্যবস্থাপনা'],
+          ['referrals', 'রেফারেল অনুমোদন'],
+          ['monthly', 'মাসিক ৬০% ভাগ'],
           ['ledger', 'কয়েন লেজার'],
-          ['settings', 'রিওয়ার্ড সেটিংস'],
+          ['settings', 'সেটিংস ও রিসেট'],
           ['recharges', 'রিচার্জ কিউ'],
-          ['settlement', 'মাসিক সেটেলমেন্ট'],
           ['quiz', 'কুইজ ব্যাংক'],
-          ['fraud', 'ফ্রড লগ'],
         ] as [AdminTab, string][]).map(([id, label]) => (
           <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>
             {label}
@@ -253,7 +447,7 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
             <div className="stat-card">
               <div className="stat-top"><span>প্রচলিত কয়েন</span><span className="stat-icon gold"><Coins size={18} /></span></div>
               <strong>{bn(overview.stats.circulatingCoins)}</strong>
-              <div className="stat-foot">সার্ভার লেজার ব্যালেন্স</div>
+              <div className="stat-foot">Firestore লেজার ব্যালেন্স</div>
             </div>
             <div className="stat-card">
               <div className="stat-top"><span>টাকা দায় (BDT)</span><span className="stat-icon mint"><Wallet size={18} /></span></div>
@@ -261,20 +455,23 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
               <div className="stat-foot">পেন্ডিং রিচার্জ: {bn(overview.stats.pendingRecharges)}</div>
             </div>
             <div className="stat-card">
-              <div className="stat-top"><span>ফ্রড অ্যালার্ট</span><span className="stat-icon green"><ShieldAlert size={18} /></span></div>
-              <strong>{bn(overview.stats.unresolvedFraudEvents)}</strong>
-              <div className="stat-foot">মোট ডোনেশন: ৳{bn(overview.stats.totalDonationsBdt)}</div>
+              <div className="stat-top"><span>যোগ্য রেফারেল</span><span className="stat-icon green"><UserPlus size={18} /></span></div>
+              <strong>{bn(overview.stats.eligibleReferrals)}</strong>
+              <div className="stat-foot">মোট পেন্ডিং রেফারেল: {bn(overview.stats.pendingReferrals)}</div>
             </div>
           </div>
 
           <div className="panel admin-readiness">
             <h3>সিস্টেম ও সিকিউরিটি স্ট্যাটাস</h3>
-            <div className="mini-stat"><span>ডাটাবেস ব্যাকএন্ড</span><b>{overview.readiness.database}</b></div>
-            <div className="mini-stat"><span>ছবি সংরক্ষণ (URL)</span><b>{overview.readiness.storage}</b></div>
-            <div className="mini-stat"><span>Firebase Auth (Server)</span><b className={overview.readiness.firebaseAuthConfigured ? 'green-text' : 'red-text'}>{overview.readiness.firebaseAuthConfigured ? 'সক্রিয়' : 'কনফিগার করা নেই'}</b></div>
-            <div className="mini-stat"><span>ADMIN_EMAIL (Server)</span><b className={overview.readiness.adminEmailConfigured ? 'green-text' : 'red-text'}>{overview.readiness.adminEmailConfigured ? 'সেট করা আছে' : 'কনফিগার করা নেই'}</b></div>
-            <div className="mini-stat"><span>Cloudflare Turnstile Secret</span><b className={overview.readiness.turnstileConfigured ? 'green-text' : 'red-text'}>{overview.readiness.turnstileConfigured ? 'সক্রিয়' : 'কনফিগার করা নেই'}</b></div>
-            <div className="mini-stat"><span>রূপান্তর হার</span><b>{bn(overview.coinsPerBdt)} কয়েন = ৳১</b></div>
+            <div className="mini-stat"><span>প্ল্যান</span><b>Cloudflare Workers (Assets) + Firebase Spark (Auth &amp; Firestore)</b></div>
+            <div className="mini-stat"><span>টেস্ট অ্যাড মোড</span><b className={overview.testAdsEnabled ? 'red-text' : 'green-text'}>{overview.testAdsEnabled ? 'চালু (লঞ্চের আগে টেস্ট কয়েন মুছুন)' : 'বন্ধ (রিয়েল মোড)'}</b></div>
+            <div className="mini-stat"><span>বাংলাদেশ তারিখ</span><b>{overview.bdToday}</b></div>
+            <div className="mini-stat"><span>মোট ডোনেশন</span><b>৳{bn(overview.stats.totalDonationsBdt)}</b></div>
+            <div className="mini-stat"><span>ডিফল্ট ডাটা</span>
+              <button className="table-btn ok" disabled={seedBusy} onClick={() => void handleSeedDefaults()}>
+                <Database size={13} /> {seedBusy ? 'সিড হচ্ছে...' : 'ডিফল্ট ডাটা সিড করুন'}
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -288,8 +485,8 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
               <thead>
                 <tr>
                   <th>নাম / ইমেইল</th>
-                  <th>রোল</th>
-                  <th>কয়েন</th>
+                  <th>মোট অর্জন</th>
+                  <th>কয়েন ব্যালেন্স</th>
                   <th>টাকা</th>
                   <th>অবস্থা</th>
                   <th>অ্যাকশন</th>
@@ -299,7 +496,7 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
                 {usersList.map((u) => (
                   <tr key={u.id}>
                     <td><b>{u.name}</b><br /><small>{u.email}</small></td>
-                    <td><span className="tag">{u.role}</span></td>
+                    <td><b>{bn(u.totalEarnedBalance)}</b><br /><small>কোড: {u.referralCode}</small></td>
                     <td><b>{bn(u.coinBalance)}</b><br /><small>{bnInt(u.coinCents)} একক</small></td>
                     <td>৳{bn(u.bdtBalance)}</td>
                     <td><span className={`status-pill ${u.isBanned ? 'rejected' : 'paid'}`}>{u.isBanned ? 'স্থগিত' : 'সক্রিয়'}</span></td>
@@ -319,11 +516,309 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
         </div>
       )}
 
+      {tab === 'referrals' && (
+        <div className="panel">
+          <span className="eyebrow">REFERRAL APPROVAL • 5,000 COINS → +500 BONUS (ONCE)</span>
+          <h3><UserPlus size={17} /> রেফারেল অনুমোদন তালিকা ({bn(referrals.length)})</h3>
+          <p className="muted">বন্ধু মোট ৫,০০০ কয়েন অর্জন করলেই অনুমোদনের জন্য প্রস্তুত হবে। অনুমোদন দিলে রেফারকারী একবারই ৫০০ কয়েন পাবেন।</p>
+          {referrals.length === 0 ? (
+            <p className="muted mt-12">এখনো কোনো রেফারেল রেকর্ড নেই।</p>
+          ) : (
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>বন্ধু</th>
+                    <th>কোড</th>
+                    <th>বন্ধুর মোট অর্জন (৫,০০০ লক্ষ্য)</th>
+                    <th>অবস্থা</th>
+                    <th>অ্যাকশন</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {referrals.map((r) => {
+                    const pct = Math.min(100, Math.round((r.friendTotalEarnedCents / REFERRAL_THRESHOLD_CENTS) * 100));
+                    return (
+                      <tr key={r.id}>
+                        <td><b>{r.friendName}</b><br /><small>রেফারকারী ID: {r.referrerUid.slice(0, 8)}…</small></td>
+                        <td><span className="tag">{r.codeUsed}</span></td>
+                        <td style={{ minWidth: 160 }}>
+                          <b>{bn(r.friendTotalEarnedCents / 100)} / ৫,০০০ কয়েন ({bn(pct)}%)</b>
+                          <div className="progress progress-mini progress-animated" style={{ margin: '5px 0 0' }}>
+                            <i style={{ width: `${pct}%` }} />
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`status-pill ${r.status === 'approved' ? 'paid' : r.status === 'rejected' ? 'rejected' : r.eligibleForApproval ? 'approved' : 'pending'}`}>
+                            {r.status === 'approved' ? 'অনুমোদিত' : r.status === 'rejected' ? 'বাতিল' : r.eligibleForApproval ? 'অনুমোদনযোগ্য' : 'অপেক্ষমাণ'}
+                          </span>
+                        </td>
+                        <td className="action-cell">
+                          {r.status === 'pending' && (
+                            <>
+                              <button
+                                className="table-btn ok"
+                                disabled={!r.eligibleForApproval}
+                                onClick={() => void handleReferralReview(r, 'approved')}
+                              >
+                                <CheckCircle2 size={13} /> অনুমোদন (+৫০০)
+                              </button>
+                              <button
+                                className="table-btn danger"
+                                onClick={() => void handleReferralReview(r, 'rejected')}
+                              >
+                                <XCircle size={13} /> বাতিল
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'monthly' && (
+        <div className="admin-trees-stack">
+          <div className="panel">
+            <span className="eyebrow">MONTHLY 60% REVENUE SHARE • IMMUTABLE PER MONTH</span>
+            <h3><Calculator size={17} /> মাসিক আয় লিখুন ও ৬০% ভাগের হিসাব দেখুন</h3>
+            <p className="muted">মাসিক মোট আয় (৳) লিখুন → ৬০% ভাগের তালিকা যাচাই করুন → অনুমোদন দিন। একই মাস (YYYY-MM) Firestore Rules অনুযায়ী কখনোই দুবার ভাগ হবে না।</p>
+            <form onSubmit={handlePreviewShare} className="gc-form admin-form">
+              <div className="admin-row-2">
+                <label>
+                  <span>মাস (YYYY-MM)</span>
+                  <input type="text" value={month} onChange={(e) => setMonth(e.target.value)} pattern="\d{4}-(0[1-9]|1[0-2])" required />
+                </label>
+                <label>
+                  <span>মোট মাসিক আয় (৳ BDT)</span>
+                  <input type="number" min={1} step="0.01" value={revenueBdt} onChange={(e) => setRevenueBdt(e.target.value)} placeholder="যেমন: 10000" required />
+                </label>
+              </div>
+              <button type="submit" className="primary-btn" disabled={shareBusy}>
+                <Sparkles size={15} /> {shareBusy ? 'হিসাব হচ্ছে...' : '৬০% ভাগের হিসাব দেখুন'}
+              </button>
+            </form>
+
+            {sharePreview && (
+              <div className="monthly-preview-box">
+                <div className="stats-grid admin-stats" style={{ marginBottom: 12 }}>
+                  <div className="stat-card">
+                    <div className="stat-top"><span>মোট আয়</span></div>
+                    <strong>৳{bn(sharePreview.revenueBdt)}</strong>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-top"><span>৬০% পুল (বিতরণযোগ্য)</span></div>
+                    <strong className="green-text">৳{bn(sharePreview.poolBdt)}</strong>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-top"><span>মোট কয়েন স্ন্যাপশট</span></div>
+                    <strong>{bn(sharePreview.totalCoinsSnapshotCents / 100)}</strong>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-top"><span>যোগ্য ব্যবহারকারী</span></div>
+                    <strong>{bnInt(sharePreview.eligibleUserCount)}</strong>
+                  </div>
+                </div>
+
+                {sharePreview.rows.length === 0 ? (
+                  <p className="muted">কয়েন ব্যালেন্সসহ কোনো সক্রিয় ব্যবহারকারী নেই।</p>
+                ) : (
+                  <>
+                    <div className="admin-table-wrap">
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>নাম / ইমেইল</th>
+                            <th>কয়েন</th>
+                            <th>প্রাপ্য অংশ (৬০% থেকে)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sharePreview.rows.map((row) => (
+                            <tr key={row.uid}>
+                              <td><b>{row.name}</b><br /><small>{row.email}</small></td>
+                              <td>{bn(row.coinBalance)}</td>
+                              <td><b className="green-text">৳{bn(row.shareBdt)}</b></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <button
+                      type="button"
+                      className="primary-btn full"
+                      disabled={shareBusy}
+                      onClick={() => void handleApproveShare()}
+                    >
+                      <CheckCircle2 size={16} /> {shareBusy ? 'অনুমোদন হচ্ছে...' : `${month} মাসের ৬০% ভাগ অনুমোদন ও বিতরণ করুন`}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="panel">
+            <h3>পূর্ববর্তী অনুমোদিত মাসিক ভাগ ({bn(shareHistory.length)})</h3>
+            {shareHistory.length === 0 ? (
+              <p className="muted">এখনো কোনো মাসিক আয় ভাগ করা হয়নি।</p>
+            ) : (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>মাস</th>
+                      <th>মোট আয়</th>
+                      <th>৬০% পুল</th>
+                      <th>বিতরণকৃত</th>
+                      <th>ইউজার সংখ্যা</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shareHistory.map((h) => (
+                      <tr key={h.id}>
+                        <td><b>{h.monthKey}</b></td>
+                        <td>৳{bn(h.revenueBdt)}</td>
+                        <td>৳{bn(h.poolBdt)}</td>
+                        <td><b className="green-text">৳{bn(h.distributedBdt)}</b></td>
+                        <td>{bnInt(h.eligibleUserCount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'trees' && (
+        <div className="admin-trees-stack">
+          <div className="panel">
+            <span className="eyebrow">HARVEST BONUS CAPS • 1 COIN = 100 UNITS</span>
+            <h3><Coins size={17} /> দৈনিক ও প্রতি গাছে সর্বোচ্চ বোনাস সীমা</h3>
+            <form onSubmit={saveTreeLimits} className="gc-form admin-form">
+              <label>
+                <span>দৈনিক সর্বোচ্চ বোনাস (একক) — বর্তমান: {bn((Number(dailyBonusCap) || 0) / 100)} কয়েন</span>
+                <input type="number" min={0} max={10000000} step={1} value={dailyBonusCap} onChange={(e) => setDailyBonusCap(e.target.value)} required />
+              </label>
+              <label>
+                <span>প্রতি গাছে সর্বোচ্চ বোনাস (একক) — বর্তমান: {bn((Number(perTreeBonusCap) || 0) / 100)} কয়েন</span>
+                <input type="number" min={0} max={10000000} step={1} value={perTreeBonusCap} onChange={(e) => setPerTreeBonusCap(e.target.value)} required />
+              </label>
+              <button type="submit" className="primary-btn">বোনাস সীমা সংরক্ষণ করুন</button>
+            </form>
+          </div>
+
+          <div className="admin-species-grid">
+            <div className="panel">
+              <h3><Plus size={16} /> {editingSpeciesId ? 'গাছের ধরন সম্পাদনা' : 'নতুন গাছের ধরন যোগ করুন'}</h3>
+              <form onSubmit={saveSpecies} className="gc-form">
+                <div className="admin-row-2">
+                  <label><span>নাম (বাংলা)</span><input value={spName} onChange={(e) => setSpName(e.target.value)} required maxLength={60} /></label>
+                  <label><span>ইমোজি</span><input value={spEmoji} onChange={(e) => setSpEmoji(e.target.value)} maxLength={8} /></label>
+                </div>
+                <label><span>বিবরণ</span><input value={spDesc} onChange={(e) => setSpDesc(e.target.value)} maxLength={200} /></label>
+                <div className="admin-row-2">
+                  <label><span>বীজের দাম (একক)</span><input type="number" min={1} value={spPlantCost} onChange={(e) => setSpPlantCost(e.target.value)} required /></label>
+                  <label><span>পানির দাম (একক)</span><input type="number" min={1} value={spWaterCost} onChange={(e) => setSpWaterCost(e.target.value)} required /></label>
+                </div>
+                <div className="admin-row-2">
+                  <label><span>প্রয়োজনীয় পানি (বার)</span><input type="number" min={1} max={100} value={spReqWaters} onChange={(e) => setSpReqWaters(e.target.value)} required /></label>
+                  <label><span>পানির বিরতি (মিনিট)</span><input type="number" min={0} max={10080} value={spCooldownMin} onChange={(e) => setSpCooldownMin(e.target.value)} required /></label>
+                </div>
+                <label>
+                  <span>আসল সময় (ঘণ্টা) — ভার্চুয়াল: <b>{bn((Number(spRealHours) || 0) / 2)} ঘণ্টা</b></span>
+                  <input type="number" min={1} max={8760} value={spRealHours} onChange={(e) => setSpRealHours(e.target.value)} required />
+                </label>
+                <label><span>ছবির URL (https://)</span><input type="url" placeholder="https://example.com/mango.jpg" value={spImageUrl} onChange={(e) => setSpImageUrl(e.target.value)} /></label>
+                <label className="admin-checkbox-row">
+                  <input type="checkbox" checked={spActive} onChange={(e) => setSpActive(e.target.checked)} />
+                  <span>সক্রিয়</span>
+                </label>
+                <div className="action-cell">
+                  <button type="submit" className="primary-btn">{editingSpeciesId ? 'আপডেট করুন' : 'যোগ করুন'}</button>
+                  {editingSpeciesId && <button type="button" className="table-btn" onClick={resetSpeciesForm}>বাতিল</button>}
+                </div>
+              </form>
+            </div>
+
+            <div className="panel">
+              <h3><TreePine size={16} /> গাছের ধরনসমূহ ({bn(treeSpeciesList.length)})</h3>
+              <div className="admin-list">
+                {treeSpeciesList.map((sp) => (
+                  <div className="admin-list-row" key={sp.id}>
+                    <div>
+                      <b>{sp.emoji} {sp.name} <span className={`status-pill ${sp.isActive !== false ? 'paid' : 'rejected'}`}>{sp.isActive !== false ? 'সক্রিয়' : 'বন্ধ'}</span></b>
+                      <small>বীজ: {bn(sp.plantCost)} • পানি: {bn(sp.waterCost)} × {bn(sp.requiredWaters)} • ভার্চুয়াল: {bn(sp.virtualGrowthHours)} ঘ.</small>
+                    </div>
+                    <button type="button" className="table-btn ok" onClick={() => startEditSpecies(sp)}>সম্পাদনা</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="panel">
+            <h3>আসল গাছ লাগানোর তালিকা ও ছবির URL ({bn(plantedTrees.length)})</h3>
+            {plantedTrees.length === 0 ? (
+              <p className="muted">এখনো কোনো ইউজার গাছ রোপণ করেনি।</p>
+            ) : (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>ইউজার</th>
+                      <th>গাছ ও স্থান</th>
+                      <th>অবস্থা</th>
+                      <th>ছবির URL</th>
+                      <th>আসল গাছ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plantedTrees.map((tr) => (
+                      <tr key={tr.id}>
+                        <td><b>{tr.userName}</b><br /><small>{tr.userEmail}</small></td>
+                        <td><b>{tr.stageEmoji} {tr.name}</b><br /><small>{tr.location}</small></td>
+                        <td><span className="tag">{tr.stageLabelBn} • {bn(tr.growthPct)}%</span></td>
+                        <td className="admin-photo-cell">
+                          <div className="admin-photo-edit">
+                            <input
+                              type="url"
+                              placeholder="https://..."
+                              value={treePhotoDrafts[tr.id] ?? ''}
+                              onChange={(e) => setTreePhotoDrafts((prev) => ({ ...prev, [tr.id]: e.target.value }))}
+                            />
+                            <button type="button" className="table-btn ok" onClick={() => void updatePlantedTree(tr, { photoUrl: (treePhotoDrafts[tr.id] || '').trim() || null })}>
+                              <Link2 size={12} /> সেভ
+                            </button>
+                          </div>
+                        </td>
+                        <td>
+                          <button type="button" className={`table-btn ${tr.isRealPlanted ? 'ok' : ''}`} onClick={() => void updatePlantedTree(tr, { isRealPlanted: !tr.isRealPlanted })}>
+                            {tr.isRealPlanted ? '✓ রোপিত' : 'চিহ্নিত করুন'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {tab === 'ledger' && (
         <div className="panel">
           <div className="panel-head">
             <div>
-              <span className="eyebrow">IMMUTABLE COIN_LEDGER • 1 COIN = 100 UNITS</span>
+              <span className="eyebrow">ATOMIC FIRESTORE LEDGER • 1 COIN = 100 UNITS</span>
               <h3><BookOpen size={17} /> কয়েন লেজার অডিট</h3>
             </div>
             <select
@@ -337,107 +832,75 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
               ))}
             </select>
           </div>
-
           {ledger && (
             <>
               <div className="stats-grid admin-stats" style={{ marginTop: 14, marginBottom: 14 }}>
-                <div className="stat-card">
-                  <div className="stat-top"><span>মোট লেজার এন্ট্রি</span></div>
-                  <strong>{bnInt(ledger.summary.totalEntries)}</strong>
-                  <div className="stat-foot">বাংলাদেশ তারিখ: {ledger.summary.bdToday}</div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-top"><span>লেজার যোগফল (একক)</span></div>
-                  <strong>{bnInt(ledger.summary.sumLedgerCents)}</strong>
-                  <div className="stat-foot">{bn(ledger.summary.sumLedgerCents / 100)} কয়েন</div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-top"><span>ইউজার ব্যালেন্স (একক)</span></div>
-                  <strong>{bnInt(ledger.summary.sumUserCoinsCents)}</strong>
-                  <div className="stat-foot">{bn(ledger.summary.sumUserCoinsCents / 100)} কয়েন</div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-top"><span>পার্থক্য (Drift)</span></div>
-                  <strong className={ledger.summary.driftCents === 0 ? 'green-text' : 'red-text'}>{bnInt(ledger.summary.driftCents)}</strong>
-                  <div className="stat-foot">{ledger.summary.driftCents === 0 ? 'লেজার ও ব্যালেন্স মিলেছে' : 'অসামঞ্জস্য ধরা পড়েছে'}</div>
-                </div>
+                <div className="stat-card"><div className="stat-top"><span>মোট এন্ট্রি</span></div><strong>{bnInt(ledger.summary.totalEntries)}</strong></div>
+                <div className="stat-card"><div className="stat-top"><span>টেস্ট এন্ট্রি</span></div><strong>{bnInt(ledger.summary.testEntryCount)}</strong></div>
+                <div className="stat-card"><div className="stat-top"><span>ইউজার ব্যালেন্স</span></div><strong>{bn(ledger.summary.sumUserCoinsCents / 100)}</strong></div>
+                <div className="stat-card"><div className="stat-top"><span>বাংলাদেশ তারিখ</span></div><strong style={{ fontSize: 18 }}>{ledger.summary.bdToday}</strong></div>
               </div>
-
-              {ledger.entries.length === 0 ? (
-                <p className="muted">এখনো কোনো coin_ledger এন্ট্রি নেই।</p>
-              ) : (
-                <div className="admin-table-wrap">
-                  <table className="admin-table">
-                    <thead>
-                      <tr>
-                        <th>ব্যবহারকারী</th>
-                        <th>ধরন</th>
-                        <th>পরিবর্তন (একক / কয়েন)</th>
-                        <th>ব্যালেন্স</th>
-                        <th>নোট ও সময়</th>
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead><tr><th>ব্যবহারকারী</th><th>ধরন</th><th>পরিবর্তন</th><th>ব্যালেন্স</th><th>নোট</th></tr></thead>
+                  <tbody>
+                    {ledger.entries.map((entry) => (
+                      <tr key={`${entry.userId}_${entry.id}`}>
+                        <td><b>{entry.userName}</b><br /><small>{entry.userEmail}</small></td>
+                        <td><span className="tag">{entry.entryType}</span>{entry.isTest && <> <span className="status-pill pending">TEST</span></>}</td>
+                        <td><b className={entry.amountCents >= 0 ? 'green-text' : 'red-text'}>{entry.amount >= 0 ? '+' : ''}{bn(entry.amount)}</b></td>
+                        <td><b>{bn(entry.balanceAfter)}</b></td>
+                        <td><b>{entry.note}</b><br /><small>{new Date(entry.createdAt).toLocaleString('bn-BD')}</small></td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {ledger.entries.map((entry) => (
-                        <tr key={entry.id}>
-                          <td><b>{entry.userName}</b><br /><small>{entry.userEmail}</small></td>
-                          <td><span className="tag">{entry.entryType}</span></td>
-                          <td>
-                            <b className={entry.amountCents >= 0 ? 'green-text' : 'red-text'}>
-                              {entry.amountCents >= 0 ? '+' : ''}{bnInt(entry.amountCents)} একক
-                            </b>
-                            <br />
-                            <small>{entry.amount >= 0 ? '+' : ''}{bn(entry.amount)} কয়েন</small>
-                          </td>
-                          <td><b>{bn(entry.balanceAfter)}</b><br /><small>{bnInt(entry.balanceAfterCents)} একক</small></td>
-                          <td><b>{entry.note}</b><br /><small>{entry.createdAt}</small></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </div>
       )}
 
       {tab === 'settings' && (
-        <div className="panel">
-          <span className="eyebrow">INTEGER MINOR UNITS • 100 UNITS = 1.00 COIN</span>
-          <h3><SlidersHorizontal size={17} /> রিওয়ার্ডের মান ও লিমিট</h3>
-          <p className="muted">সব হিসাব পূর্ণসংখ্যায় সার্ভারে সংরক্ষিত হয় (যেমন ২৫ একক = ০.২৫ কয়েন)। ডেইলি চেক-ইন বাংলাদেশ সময় (Asia/Dhaka, UTC+6) অনুযায়ী দিনে ১ বার গণনা হয়{rewardSettings ? ` • আজকের তারিখ: ${rewardSettings.bdToday}` : ''}।</p>
-          <form onSubmit={saveRewardSettings} className="gc-form admin-form">
-            <label>
-              <span>ডেইলি চেক-ইন পুরস্কার (একক) — বর্তমান: {bn((Number(sDaily) || 0) / 100)} কয়েন</span>
-              <input type="number" min={1} max={10000} step={1} value={sDaily} onChange={(e) => setSDaily(e.target.value)} required />
-            </label>
-            <label>
-              <span>সঠিক কুইজ উত্তর পুরস্কার (একক) — বর্তমান: {bn((Number(sQuiz) || 0) / 100)} কয়েন</span>
-              <input type="number" min={1} max={10000} step={1} value={sQuiz} onChange={(e) => setSQuiz(e.target.value)} required />
-            </label>
-            <label>
-              <span>দৈনিক কুইজ লিমিট (প্রশ্ন/দিন)</span>
-              <input type="number" min={1} max={500} step={1} value={sQuizLimit} onChange={(e) => setSQuizLimit(e.target.value)} required />
-            </label>
-            <label>
-              <span>স্ক্র্যাচ কার্ড সর্বনিম্ন (একক) — {bn((Number(sScratchMin) || 0) / 100)} কয়েন</span>
-              <input type="number" min={1} max={10000} step={1} value={sScratchMin} onChange={(e) => setSScratchMin(e.target.value)} required />
-            </label>
-            <label>
-              <span>স্ক্র্যাচ কার্ড সর্বোচ্চ (একক) — {bn((Number(sScratchMax) || 0) / 100)} কয়েন</span>
-              <input type="number" min={1} max={50000} step={1} value={sScratchMax} onChange={(e) => setSScratchMax(e.target.value)} required />
-            </label>
-            <label>
-              <span>রূপান্তর হার (কয়েন প্রতি ৳১)</span>
-              <input type="number" min={1} max={100000} step={1} value={sRate} onChange={(e) => setSRate(e.target.value)} required />
-            </label>
-            <label>
-              <span>ন্যূনতম মোবাইল রিচার্জ (৳)</span>
-              <input type="number" min={1} max={10000} step={1} value={sMinRecharge} onChange={(e) => setSMinRecharge(e.target.value)} required />
-            </label>
-            <button className="primary-btn" type="submit">রিওয়ার্ড সেটিংস সংরক্ষণ করুন</button>
-          </form>
+        <div className="admin-trees-stack">
+          <div className="panel">
+            <span className="eyebrow">APP CONFIGURATION</span>
+            <h3><SlidersHorizontal size={17} /> সেটিংস ও টেস্ট অ্যাড কন্ট্রোল</h3>
+            <p className="muted">চেক-ইন (০.২৫ কয়েন), স্ক্র্যাচ চক্র ও কুইজ পুরস্কার (০.৫০ কয়েন) Firestore Rules দ্বারা সুরক্ষিত।</p>
+            <form onSubmit={saveRewardSettings} className="gc-form admin-form">
+              <label><span>দৈনিক কুইজ লিমিট</span><input type="number" min={1} max={500} value={sQuizLimit} onChange={(e) => setSQuizLimit(e.target.value)} required /></label>
+              <label><span>রূপান্তর হার (কয়েন প্রতি ৳১)</span><input type="number" min={1} max={100000} value={sRate} onChange={(e) => setSRate(e.target.value)} required /></label>
+              <label><span>ন্যূনতম মোবাইল রিচার্জ (৳)</span><input type="number" min={1} max={10000} value={sMinRecharge} onChange={(e) => setSMinRecharge(e.target.value)} required /></label>
+              <label className="admin-checkbox-row">
+                <input type="checkbox" checked={sTestAds} onChange={(e) => setSTestAds(e.target.checked)} />
+                <span>টেস্ট অ্যাড মোড চালু রাখুন (রিয়েল অ্যাড চালুর আগে বন্ধ করুন)</span>
+              </label>
+              <button className="primary-btn" type="submit">সেটিংস সংরক্ষণ করুন</button>
+            </form>
+          </div>
+
+          <div className="panel danger-zone-box">
+            <span className="eyebrow">PRE-LAUNCH CLEANUP</span>
+            <h3><Trash2 size={17} /> রিয়েল লঞ্চের আগে টেস্ট কয়েন মুছুন</h3>
+            <p className="muted">এই বাটনে চাপ দিলে সকল ইউজারের বর্তমান কয়েন ব্যালেন্স শূন্য (০) হবে এবং লেজারে <code>test_reset</code> রেকর্ড যুক্ত হবে। আসল লঞ্চের আগে শুধু একবার ব্যবহার করুন।</p>
+            <div className="action-cell" style={{ marginTop: 12 }}>
+              {!confirmReset ? (
+                <button type="button" className="table-btn danger" onClick={() => setConfirmReset(true)}>
+                  <Trash2 size={14} /> টেস্ট কয়েন মুছুন
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="table-btn danger" disabled={resetBusy} onClick={() => void handleResetTestCoins()}>
+                    {resetBusy ? 'মুছে ফেলা হচ্ছে...' : 'নিশ্চিত করুন — সব টেস্ট কয়েন শূন্য করুন'}
+                  </button>
+                  <button type="button" className="table-btn" onClick={() => setConfirmReset(false)}>বাতিল</button>
+                </>
+              )}
+              <button type="button" className="table-btn ok" disabled={seedBusy} onClick={() => void handleSeedDefaults()}>
+                <Database size={14} /> {seedBusy ? 'সিড হচ্ছে...' : 'ডিফল্ট ডাটা সিড করুন'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -447,31 +910,23 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
           {recharges.length === 0 && <p className="muted">কোনো রিচার্জ রিকোয়েস্ট নেই।</p>}
           <div className="admin-table-wrap">
             <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>ব্যবহারকারী</th>
-                  <th>অপারেটর / নম্বর</th>
-                  <th>পরিমাণ</th>
-                  <th>স্ট্যাটাস</th>
-                  <th>অ্যাকশন</th>
-                </tr>
-              </thead>
+              <thead><tr><th>ব্যবহারকারী</th><th>অপারেটর / নম্বর</th><th>পরিমাণ</th><th>স্ট্যাটাস</th><th>অ্যাকশন</th></tr></thead>
               <tbody>
                 {recharges.map((r) => (
                   <tr key={r.id}>
-                    <td><b>{r.userName}</b><br /><small>{r.userEmail}</small></td>
+                    <td><b>{r.userName}</b></td>
                     <td>{r.operator}<br /><small>{r.mobileNumber}</small></td>
                     <td><b>৳{bn(r.amountBdt)}</b></td>
                     <td><span className={`status-pill ${r.status}`}>{r.status}</span></td>
                     <td className="action-cell">
                       {r.status === 'pending' && (
                         <>
-                          <button className="table-btn ok" onClick={() => void reviewRecharge(r.id, 'paid')}><CheckCircle2 size={14} /> পরিশোধিত</button>
-                          <button className="table-btn danger" onClick={() => void reviewRecharge(r.id, 'rejected')}><XCircle size={14} /> বাতিল</button>
+                          <button className="table-btn ok" onClick={() => void reviewRecharge(r, 'paid')}><CheckCircle2 size={14} /> পরিশোধিত</button>
+                          <button className="table-btn danger" onClick={() => void reviewRecharge(r, 'rejected')}><XCircle size={14} /> বাতিল</button>
                         </>
                       )}
                       {r.status === 'approved' && (
-                        <button className="table-btn ok" onClick={() => void reviewRecharge(r.id, 'paid')}>পরিশোধিত</button>
+                        <button className="table-btn ok" onClick={() => void reviewRecharge(r, 'paid')}>পরিশোধিত</button>
                       )}
                     </td>
                   </tr>
@@ -482,45 +937,17 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
         </div>
       )}
 
-      {tab === 'settlement' && (
-        <div className="panel">
-          <h3><Calculator size={18} /> মাসিক সেটেলমেন্ট রানার</h3>
-          <p className="muted">অ্যাডমিন অনুমোদনের পর সকল যোগ্য ব্যবহারকারীর কয়েন নির্ধারিত হারে BDT ব্যালেন্সে রূপান্তর হবে। একই মাসে একই ব্যবহারকারী দুবার সেটেল হবে না।</p>
-          <form onSubmit={runSettlement} className="gc-form admin-form">
-            <label>
-              <span>মাস (YYYY-MM)</span>
-              <input type="text" value={month} onChange={(e) => setMonth(e.target.value)} pattern="\d{4}-\d{2}" required />
-            </label>
-            <label>
-              <span>রূপান্তর হার (কয়েন প্রতি ৳১)</span>
-              <input type="number" min={1} max={10000} value={rate} onChange={(e) => setRate(e.target.value)} required />
-            </label>
-            <button className="primary-btn" type="submit">সেটেলমেন্ট কার্যকর করুন</button>
-          </form>
-        </div>
-      )}
-
       {tab === 'quiz' && (
         <div className="quiz-admin-grid">
           <div className="panel">
             <h3><Plus size={16} /> নতুন প্রশ্ন যুক্ত করুন</h3>
             <form onSubmit={addQuestion} className="gc-form">
-              <label>
-                <span>ক্যাটাগরি</span>
-                <input value={qCat} onChange={(e) => setQCat(e.target.value)} required />
-              </label>
-              <label>
-                <span>প্রশ্ন</span>
-                <input value={qText} onChange={(e) => setQText(e.target.value)} required />
-              </label>
+              <label><span>ক্যাটাগরি</span><input value={qCat} onChange={(e) => setQCat(e.target.value)} required /></label>
+              <label><span>প্রশ্ন</span><input value={qText} onChange={(e) => setQText(e.target.value)} required /></label>
               {qOpts.map((opt, idx) => (
                 <label key={idx}>
                   <span>অপশন {idx + 1}</span>
-                  <input
-                    value={opt}
-                    onChange={(e) => setQOpts((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))}
-                    required
-                  />
+                  <input value={opt} onChange={(e) => setQOpts((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))} required />
                 </label>
               ))}
               <label>
@@ -532,10 +959,7 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
                   <option value={3}>অপশন ৪</option>
                 </select>
               </label>
-              <label>
-                <span>ব্যাখ্যা</span>
-                <input value={qExp} onChange={(e) => setQExp(e.target.value)} />
-              </label>
+              <label><span>ব্যাখ্যা</span><input value={qExp} onChange={(e) => setQExp(e.target.value)} /></label>
               <button className="primary-btn full" type="submit">প্রশ্ন সংরক্ষণ করুন</button>
             </form>
           </div>
@@ -544,40 +968,11 @@ export function AdminPanel({ notify, onRefreshMe, onConfigUpdated }: Props) {
             <div className="admin-list">
               {questions.map((q) => (
                 <div className="admin-list-row" key={q.id}>
-                  <div>
-                    <b>{q.question}</b>
-                    <small>{q.category} • {q.isActive ? 'সক্রিয়' : 'নিষ্ক্রিয়'}</small>
-                  </div>
-                  {q.isActive && (
-                    <button className="table-btn danger" onClick={() => void deactivateQuestion(q.id)}>
-                      <Trash2 size={14} />
-                    </button>
-                  )}
+                  <div><b>{q.question}</b><small>{q.category}</small></div>
+                  <button className="table-btn danger" onClick={() => void removeQuestion(q.id)}><Trash2 size={14} /></button>
                 </div>
               ))}
             </div>
-          </div>
-        </div>
-      )}
-
-      {tab === 'fraud' && (
-        <div className="panel">
-          <h3><ShieldAlert size={18} /> ফ্রড ও সিকিউরিটি ইভেন্ট লগ</h3>
-          {fraud.length === 0 && <p className="muted">কোনো সন্দেহজনক কার্যকলাপ রেকর্ড হয়নি।</p>}
-          <div className="admin-list">
-            {fraud.map((ev) => (
-              <div className="admin-list-row" key={ev.id}>
-                <div>
-                  <b>{ev.eventType} <span className={`status-pill ${ev.severity === 'high' ? 'rejected' : ev.severity === 'medium' ? 'pending' : 'approved'}`}>{ev.severity}</span></b>
-                  <small>{ev.details} • IP: {ev.ipAddress}</small>
-                </div>
-                {!ev.resolved ? (
-                  <button className="table-btn ok" onClick={() => void resolveFraud(ev.id)}>সমাধান</button>
-                ) : (
-                  <span className="status-pill paid">সমাধানকৃত</span>
-                )}
-              </div>
-            ))}
           </div>
         </div>
       )}

@@ -7,21 +7,30 @@ export type Page =
   | 'tv'
   | 'leaderboard'
   | 'missions'
+  | 'carbon'
+  | 'ironmind'
   | 'profile'
   | 'admin';
 
+export const SCRATCH_CYCLE_CENTS = [25, 50, 25, 100, 50, 200, 25, 100, 50, 500] as const;
+export const REFERRAL_THRESHOLD_CENTS = 500000; // 5,000 coins
+export const REFERRAL_BONUS_CENTS = 50000; // 500 coins
+
 export interface AppConfig {
-  runtime: string;
-  database: string;
-  storage: string;
+  runtime: 'firebase-spark';
+  database: 'Cloud Firestore';
+  storage: 'https-url';
   firebaseAuthConfigured: boolean;
-  turnstileConfigured: boolean;
-  adminEmailConfigured: boolean;
   coinsPerBdt: number;
   minRechargeBdt: number;
-  dailyCheckinCoin?: number;
-  quizRewardCoin?: number;
-  bdToday?: string;
+  dailyCheckinCoin: number;
+  quizRewardCoin: number;
+  quizDailyLimit: number;
+  treeDailyBonusLimitCents: number;
+  treeMaxBonusPerTreeCents: number;
+  testAdsEnabled: boolean;
+  bdToday: string;
+  bdDay: number;
 }
 
 export interface UserProfile {
@@ -33,12 +42,20 @@ export interface UserProfile {
   avatarUrl: string | null;
   authProvider: string;
   role: 'user' | 'admin';
+  referralCode: string;
+  referredByUid: string | null;
   coinCents: number;
+  totalEarnedCents: number;
   bdtPaisa: number;
   coinBalance: number;
+  totalEarnedBalance: number;
   bdtBalance: number;
   checkinStreak: number;
-  lastCheckinDate: string | null;
+  lastCheckinDay: number;
+  lastCheckinDate: string;
+  scratchIndex: number;
+  lastScratchDay: number;
+  lastScratchDate: string;
   quizCorrectTotal: number;
   isBanned: boolean;
   createdAt: string;
@@ -52,8 +69,12 @@ export interface DashboardSummary {
   checkedInToday: boolean;
   scratchClaimedToday: boolean;
   scratchRewardToday: number | null;
+  scratchNextIndex: number;
+  scratchNextRewardCents: number;
   quizAnsweredToday: number;
   quizDailyLimit: number;
+  bdDay: number;
+  bdToday: string;
 }
 
 export interface QuizQuestion {
@@ -67,12 +88,20 @@ export interface TreeSpecies {
   id: string;
   name: string;
   emoji: string;
+  imageUrl: string | null;
   plantCost: number;
+  plantCostCents: number;
   waterCost: number;
-  waterGrowthPct: number;
-  harvestReward: number;
+  waterCostCents: number;
+  requiredWaters: number;
+  realGrowthHours: number;
+  virtualGrowthHours: number;
+  waterCooldownMinutes: number;
   description: string;
+  isActive?: boolean;
 }
+
+export type TreeStage = 'seed' | 'sprout' | 'sapling' | 'mature';
 
 export interface TreeItem {
   id: string;
@@ -81,13 +110,50 @@ export interface TreeItem {
   emoji: string;
   location: string;
   countryCode: string;
+  lat: number | null;
+  lng: number | null;
+  stage: TreeStage;
+  stageLabelBn: string;
+  stageEmoji: string;
   growthPct: number;
+  timeProgressPct: number;
+  waterProgressPct: number;
+  timeReady: boolean;
+  waterReady: boolean;
   waterCount: number;
+  requiredWaters: number;
+  waterCost: number;
+  waterCostCents: number;
+  totalSpent: number;
+  totalSpentCents: number;
+  expectedHarvest: number;
+  expectedHarvestCents: number;
+  expectedBonusCents: number;
+  remainingSeconds: number;
+  waterCooldownRemainingSec: number;
+  waterCooldownMinutes: number;
+  canWater: boolean;
+  canHarvest: boolean;
   status: 'growing' | 'mature' | 'harvested';
   harvestReward: number;
+  isRealPlanted: boolean;
   photoUrl: string | null;
   plantedAt: string;
+  matureAt: string;
   harvestedAt: string | null;
+}
+
+export interface TreeBonusLimits {
+  treeDailyBonusLimitCents: number;
+  treeMaxBonusPerTreeCents: number;
+  usedDailyBonusCents?: number;
+  remainingDailyBonusCents?: number;
+}
+
+export interface AdminTreeItem extends TreeItem {
+  userId: string;
+  userName: string;
+  userEmail: string;
 }
 
 export interface LedgerEntry {
@@ -95,16 +161,18 @@ export interface LedgerEntry {
   entryType: string;
   amount: number;
   balanceAfter: number;
+  isTest?: boolean;
   note: string;
   createdAt: string;
 }
 
 export interface RedemptionItem {
   id: string;
+  uid: string;
   userName?: string;
-  userEmail?: string;
   operator: string;
   mobileNumber: string;
+  amountPaisa: number;
   amountBdt: number;
   status: 'pending' | 'approved' | 'rejected' | 'paid';
   adminNote: string | null;
@@ -129,14 +197,55 @@ export interface DonationItem {
   createdAt: string;
 }
 
-export interface SettlementItem {
+export interface MonthlyShareRecord {
   id: string;
   monthKey: string;
-  coinsConverted: number;
-  bdtCredited: number;
-  coinsPerBdt: number;
-  status: string;
+  revenuePaisa: number;
+  revenueBdt: number;
+  sharePct: number;
+  poolPaisa: number;
+  poolBdt: number;
+  distributedPaisa: number;
+  distributedBdt: number;
+  totalCoinsSnapshotCents: number;
+  eligibleUserCount: number;
+  approvedBy: string;
+  approvedAt: string;
+}
+
+export interface MonthlySharePreviewRow {
+  uid: string;
+  name: string;
+  email: string;
+  coinCents: number;
+  coinBalance: number;
+  sharePaisa: number;
+  shareBdt: number;
+}
+
+export interface MonthlySharePreview {
+  revenuePaisa: number;
+  revenueBdt: number;
+  poolPaisa: number;
+  poolBdt: number;
+  totalCoinsSnapshotCents: number;
+  eligibleUserCount: number;
+  rows: MonthlySharePreviewRow[];
+}
+
+export interface ReferralRecord {
+  id: string;
+  friendUid: string;
+  friendName: string;
+  referrerUid: string;
+  codeUsed: string;
+  status: 'pending' | 'approved' | 'rejected';
+  bonusCents: number;
+  friendTotalEarnedCents: number;
+  friendCoinBalance: number;
+  eligibleForApproval: boolean;
   createdAt: string;
+  reviewedAt?: string | null;
 }
 
 export interface WalletData {
@@ -149,7 +258,6 @@ export interface WalletData {
   bdtLedger: LedgerEntry[];
   redemptions: RedemptionItem[];
   donations: DonationItem[];
-  settlements: SettlementItem[];
 }
 
 export interface TvChannel {
@@ -175,30 +283,15 @@ export interface AdminOverview {
     circulatingCoins: number;
     totalBdtLiabilities: number;
     pendingRecharges: number;
+    pendingReferrals: number;
+    eligibleReferrals: number;
     totalDonationsBdt: number;
-    unresolvedFraudEvents: number;
   };
   coinsPerBdt: number;
   minRechargeBdt: number;
+  testAdsEnabled: boolean;
   currentMonth: string;
-  readiness: {
-    firebaseAuthConfigured: boolean;
-    turnstileConfigured: boolean;
-    adminEmailConfigured: boolean;
-    database: string;
-    storage: string;
-  };
-}
-
-export interface FraudEventItem {
-  id: string;
-  userId: string | null;
-  eventType: string;
-  severity: 'low' | 'medium' | 'high';
-  ipAddress: string;
-  details: string;
-  resolved: boolean;
-  createdAt: string;
+  bdToday: string;
 }
 
 export interface AdminQuizQuestion {
@@ -221,7 +314,7 @@ export interface AdminLedgerEntry {
   amount: number;
   balanceAfterCents: number;
   balanceAfter: number;
-  idempotencyKey: string;
+  isTest: boolean;
   note: string;
   createdAt: string;
 }
@@ -232,6 +325,7 @@ export interface AdminLedgerData {
     sumLedgerCents: number;
     sumUserCoinsCents: number;
     driftCents: number;
+    testEntryCount: number;
     bdToday: string;
     filterUserId: string | null;
   };
@@ -242,9 +336,10 @@ export interface AdminSettings {
   dailyCheckinCoinCents: number;
   quizRewardCoinCents: number;
   quizDailyLimit: number;
-  scratchMinCoinCents: number;
-  scratchMaxCoinCents: number;
   coinsPerBdt: number;
   minRechargeBdt: number;
+  treeDailyBonusLimitCents: number;
+  treeMaxBonusPerTreeCents: number;
+  testAdsEnabled: boolean;
   bdToday: string;
 }

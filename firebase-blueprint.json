@@ -1,0 +1,329 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account, integer coin balance, referral state, and Bangladesh-time daily claim state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "referralCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9]{6,16}$" },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "coinCents": { "type": "integer" },
+        "totalEarnedCents": { "type": "integer" },
+        "bdtPaisa": { "type": "integer" },
+        "checkinStreak": { "type": "integer" },
+        "lastCheckinDay": { "type": "integer" },
+        "lastCheckinDate": { "type": "string", "maxLength": 10 },
+        "scratchIndex": { "type": "integer" },
+        "lastScratchDay": { "type": "integer" },
+        "lastScratchDate": { "type": "string", "maxLength": 10 },
+        "quizCorrectTotal": { "type": "integer" },
+        "lastLedgerId": { "type": "string", "maxLength": 128 },
+        "lastLedgerDeltaCents": { "type": "integer" },
+        "isBanned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "email", "name", "referralCode", "coinCents", "totalEarnedCents",
+        "bdtPaisa", "checkinStreak", "lastCheckinDay", "lastCheckinDate",
+        "scratchIndex", "lastScratchDay", "lastScratchDate", "quizCorrectTotal",
+        "lastLedgerId", "lastLedgerDeltaCents", "isBanned", "createdAt", "updatedAt"
+      ]
+    },
+    "CoinLedgerEntry": {
+      "title": "CoinLedgerEntry",
+      "description": "Immutable integer minor-unit coin transaction linked atomically to users/{uid}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "entryType": {
+          "type": "string",
+          "enum": [
+            "checkin", "scratch_reward", "quiz_reward",
+            "tree_plant", "tree_water", "tree_harvest",
+            "referral_bonus", "donation_debit", "test_reset", "admin_adjustment"
+          ]
+        },
+        "amountCents": { "type": "integer" },
+        "balanceAfterCents": { "type": "integer" },
+        "bdDay": { "type": "integer" },
+        "scratchIndexBefore": { "type": "integer" },
+        "adCompleted": { "type": "boolean" },
+        "isTest": { "type": "boolean" },
+        "refType": { "type": "string", "maxLength": 32 },
+        "refId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "entryType", "amountCents", "balanceAfterCents", "bdDay", "isTest", "note", "createdAt"]
+    },
+    "BdtLedgerEntry": {
+      "title": "BdtLedgerEntry",
+      "description": "Immutable integer paisa BDT transaction.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "entryType": {
+          "type": "string",
+          "enum": ["monthly_share", "recharge_debit", "recharge_refund", "donation_debit", "admin_adjustment"]
+        },
+        "amountPaisa": { "type": "integer" },
+        "balanceAfterPaisa": { "type": "integer" },
+        "refType": { "type": "string", "maxLength": 32 },
+        "refId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "entryType", "amountPaisa", "balanceAfterPaisa", "note", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII leaderboard projection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "coinCents": { "type": "integer" },
+        "quizCorrectTotal": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "coinCents", "quizCorrectTotal", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Public code-to-UID lookup for signup referral attribution (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9]{6,16}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "code", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Single-use referral link. Admin approves once friend reaches 5,000 coins (500,000 units) for a 500-coin bonus.",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string", "maxLength": 128 },
+        "friendName": { "type": "string", "maxLength": 80 },
+        "referrerUid": { "type": "string", "maxLength": 128 },
+        "codeUsed": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "bonusCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "reviewedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["friendUid", "friendName", "referrerUid", "codeUsed", "status", "bonusCents", "createdAt"]
+    },
+    "MonthlyShare": {
+      "title": "MonthlyShare",
+      "description": "Immutable monthly 60% revenue share record keyed by YYYY-MM so a month can never be split twice.",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "revenuePaisa": { "type": "integer" },
+        "sharePct": { "type": "integer" },
+        "poolPaisa": { "type": "integer" },
+        "distributedPaisa": { "type": "integer" },
+        "totalCoinsSnapshotCents": { "type": "integer" },
+        "eligibleUserCount": { "type": "integer" },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "monthKey", "revenuePaisa", "sharePct", "poolPaisa", "distributedPaisa",
+        "totalCoinsSnapshotCents", "eligibleUserCount", "approvedBy", "approvedAt"
+      ]
+    },
+    "TreeSpecies": {
+      "title": "TreeSpecies",
+      "description": "Tree catalog configured by admin; virtual growth time equals half of realGrowthHours.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 60 },
+        "emoji": { "type": "string", "maxLength": 8 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "plantCostCents": { "type": "integer" },
+        "waterCostCents": { "type": "integer" },
+        "requiredWaters": { "type": "integer" },
+        "realGrowthHours": { "type": "integer" },
+        "waterCooldownMinutes": { "type": "integer" },
+        "description": { "type": "string", "maxLength": 200 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["name", "emoji", "plantCostCents", "waterCostCents", "requiredWaters", "realGrowthHours", "waterCooldownMinutes", "description", "isActive"]
+    },
+    "TreeRecord": {
+      "title": "TreeRecord",
+      "description": "User planted tree with map coordinates, spent coins, half-time maturity timestamp, cooldown, and real-planting status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "speciesId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 60 },
+        "emoji": { "type": "string", "maxLength": 8 },
+        "location": { "type": "string", "maxLength": 60 },
+        "countryCode": { "type": "string", "maxLength": 4 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "waterCount": { "type": "integer" },
+        "requiredWaters": { "type": "integer" },
+        "plantCostCents": { "type": "integer" },
+        "waterCostCents": { "type": "integer" },
+        "totalSpentCents": { "type": "integer" },
+        "growthDurationSeconds": { "type": "integer" },
+        "waterCooldownSeconds": { "type": "integer" },
+        "lastWateredAt": { "type": "string", "format": "date-time" },
+        "matureAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["growing", "mature", "harvested"] },
+        "harvestRewardCents": { "type": "integer" },
+        "harvestBonusCents": { "type": "integer" },
+        "isRealPlanted": { "type": "boolean" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "plantedAt": { "type": "string", "format": "date-time" },
+        "harvestedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userName", "speciesId", "name", "emoji", "location", "countryCode",
+        "waterCount", "requiredWaters", "plantCostCents", "waterCostCents", "totalSpentCents",
+        "growthDurationSeconds", "waterCooldownSeconds", "matureAt", "status",
+        "harvestRewardCents", "harvestBonusCents", "isRealPlanted", "plantedAt"
+      ]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "Quiz item.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "maxLength": 60 },
+        "question": { "type": "string", "maxLength": 300 },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "integer" },
+        "explanation": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["category", "question", "options", "correctIndex", "explanation", "isActive"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "One daily attempt per question per user (Bangladesh time).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 64 },
+        "bdDay": { "type": "integer" },
+        "selectedIndex": { "type": "integer" },
+        "isCorrect": { "type": "boolean" },
+        "rewardCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "questionId", "bdDay", "selectedIndex", "isCorrect", "rewardCents", "createdAt"]
+    },
+    "Redemption": {
+      "title": "Redemption",
+      "description": "Mobile recharge request using BDT balance.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "operator": { "type": "string", "enum": ["Grameenphone", "Robi", "Banglalink", "Airtel", "Teletalk"] },
+        "mobileNumber": { "type": "string", "pattern": "^01[3-9][0-9]{8}$" },
+        "amountPaisa": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "approved", "paid", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "userName", "operator", "mobileNumber", "amountPaisa", "status", "createdAt"]
+    },
+    "DonationOrg": {
+      "title": "DonationOrg",
+      "description": "Donation partner organization.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 240 },
+        "totalReceivedPaisa": { "type": "integer" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["name", "category", "description", "totalReceivedPaisa", "isActive"]
+    },
+    "Donation": {
+      "title": "Donation",
+      "description": "Donation receipt.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 64 },
+        "orgName": { "type": "string", "maxLength": 80 },
+        "source": { "type": "string", "enum": ["bdt", "coin"] },
+        "amountPaisa": { "type": "integer" },
+        "coinsUsedCents": { "type": "integer" },
+        "receiptCode": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "orgId", "orgName", "source", "amountPaisa", "coinsUsedCents", "receiptCode", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global reward & tree plantation limits managed by verified admin.",
+      "type": "object",
+      "properties": {
+        "dailyCheckinCoinCents": { "type": "integer" },
+        "quizRewardCoinCents": { "type": "integer" },
+        "quizDailyLimit": { "type": "integer" },
+        "coinsPerBdt": { "type": "integer" },
+        "minRechargeBdt": { "type": "integer" },
+        "treeDailyBonusLimitCents": { "type": "integer" },
+        "treeMaxBonusPerTreeCents": { "type": "integer" },
+        "testAdsEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dailyCheckinCoinCents", "quizRewardCoinCents", "quizDailyLimit",
+        "coinsPerBdt", "minRechargeBdt", "treeDailyBonusLimitCents",
+        "treeMaxBonusPerTreeCents", "testAdsEnabled"
+      ]
+    },
+    "TvChannel": {
+      "title": "TvChannel",
+      "description": "GreenCity Live TV channel.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 40 },
+        "emoji": { "type": "string", "maxLength": 8 },
+        "youtubeEmbedUrl": { "type": "string", "maxLength": 300 },
+        "isLive": { "type": "boolean" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["title", "category", "emoji", "isLive", "isActive"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profile & balances." },
+    "/users/{uid}/ledger/{entryId}": { "schema": { "$ref": "#/entities/CoinLedgerEntry" }, "description": "Immutable integer coin ledger." },
+    "/users/{uid}/bdt_ledger/{entryId}": { "schema": { "$ref": "#/entities/BdtLedgerEntry" }, "description": "Immutable integer paisa BDT ledger." },
+    "/leaderboard/{uid}": { "schema": { "$ref": "#/entities/LeaderboardEntry" }, "description": "Public leaderboard without PII." },
+    "/referral_codes/{code}": { "schema": { "$ref": "#/entities/ReferralCode" }, "description": "Code-to-UID index." },
+    "/referrals/{friendUid}": { "schema": { "$ref": "#/entities/ReferralRecord" }, "description": "Single-use referral approval queue." },
+    "/monthly_shares/{monthKey}": { "schema": { "$ref": "#/entities/MonthlyShare" }, "description": "Immutable monthly 60% share history." },
+    "/tree_species/{speciesId}": { "schema": { "$ref": "#/entities/TreeSpecies" }, "description": "Admin-managed tree species." },
+    "/trees/{treeId}": { "schema": { "$ref": "#/entities/TreeRecord" }, "description": "Planted virtual/real trees." },
+    "/quiz_questions/{questionId}": { "schema": { "$ref": "#/entities/QuizQuestion" }, "description": "Daily quiz bank." },
+    "/quiz_attempts/{attemptId}": { "schema": { "$ref": "#/entities/QuizAttempt" }, "description": "Per-day quiz attempts." },
+    "/redemptions/{redemptionId}": { "schema": { "$ref": "#/entities/Redemption" }, "description": "Mobile recharge requests." },
+    "/donation_orgs/{orgId}": { "schema": { "$ref": "#/entities/DonationOrg" }, "description": "Donation organizations." },
+    "/donations/{donationId}": { "schema": { "$ref": "#/entities/Donation" }, "description": "Donation receipts." },
+    "/app_config/settings": { "schema": { "$ref": "#/entities/AppSettings" }, "description": "App settings and bonus limits." },
+    "/tv_channels/{channelId}": { "schema": { "$ref": "#/entities/TvChannel" }, "description": "Live TV channels." }
+  }
+}

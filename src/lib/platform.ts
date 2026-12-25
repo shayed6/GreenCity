@@ -11,13 +11,8 @@ export function isNativePlatform(): boolean {
   return Capacitor.isNativePlatform();
 }
 
-export function getApiBaseUrl(): string {
-  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-  return configured;
-}
-
 export function resolveMediaUrl(pathOrUrl: string | null): string | null {
   if (!pathOrUrl) return null;
-  if (pathOrUrl.startsWith('https://') || pathOrUrl.startsWith('http://')) return pathOrUrl;
-  return `${getApiBaseUrl()}${pathOrUrl}`;
+  if (pathOrUrl.startsWith('https://')) return pathOrUrl;
+  return null;
 }

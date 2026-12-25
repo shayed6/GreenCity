@@ -1,0 +1,1462 @@
+[
+  {
+    "id": "bd_dhaka",
+    "nameEn": "Dhaka",
+    "nameBn": "ঢাকা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.8103,
+    "lng": 90.4125,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_faridpur",
+    "nameEn": "Faridpur",
+    "nameBn": "ফরিদপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.6071,
+    "lng": 89.8429,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_gazipur",
+    "nameEn": "Gazipur",
+    "nameBn": "গাজীপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.9999,
+    "lng": 90.4203,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_gopalganj",
+    "nameEn": "Gopalganj",
+    "nameBn": "গোপালগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.0051,
+    "lng": 89.8266,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_kishoreganj",
+    "nameEn": "Kishoreganj",
+    "nameBn": "কিশোরগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.4449,
+    "lng": 90.7766,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_madaripur",
+    "nameEn": "Madaripur",
+    "nameBn": "মাদারীপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.1641,
+    "lng": 90.1897,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_manikganj",
+    "nameEn": "Manikganj",
+    "nameBn": "মানিকগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.8644,
+    "lng": 90.0047,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_munshiganj",
+    "nameEn": "Munshiganj",
+    "nameBn": "মুন্সীগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.5422,
+    "lng": 90.5305,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_narayanganj",
+    "nameEn": "Narayanganj",
+    "nameBn": "নারায়ণগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.6238,
+    "lng": 90.5,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_narsingdi",
+    "nameEn": "Narsingdi",
+    "nameBn": "নরসিংদী",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.9322,
+    "lng": 90.7154,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_rajbari",
+    "nameEn": "Rajbari",
+    "nameBn": "রাজবাড়ী",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.7574,
+    "lng": 89.6445,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_shariatpur",
+    "nameEn": "Shariatpur",
+    "nameBn": "শরীয়তপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.2423,
+    "lng": 90.4348,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_tangail",
+    "nameEn": "Tangail",
+    "nameBn": "টাঙ্গাইল",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.2513,
+    "lng": 89.9167,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_chattogram",
+    "nameEn": "Chattogram",
+    "nameBn": "চট্টগ্রাম",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.3569,
+    "lng": 91.7832,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_coxsbazar",
+    "nameEn": "Cox's Bazar",
+    "nameBn": "কক্সবাজার",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 21.4272,
+    "lng": 92.0058,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_cumilla",
+    "nameEn": "Cumilla",
+    "nameBn": "কুমিল্লা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.4607,
+    "lng": 91.1809,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_feni",
+    "nameEn": "Feni",
+    "nameBn": "ফেনী",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.0187,
+    "lng": 91.3966,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_brahmanbaria",
+    "nameEn": "Brahmanbaria",
+    "nameBn": "ব্রাহ্মণবাড়িয়া",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.9571,
+    "lng": 91.1119,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_chandpur",
+    "nameEn": "Chandpur",
+    "nameBn": "চাঁদপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.2333,
+    "lng": 90.6667,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_lakshmipur",
+    "nameEn": "Lakshmipur",
+    "nameBn": "লক্ষ্মীপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.9425,
+    "lng": 90.8412,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_noakhali",
+    "nameEn": "Noakhali",
+    "nameBn": "নোয়াখালী",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.8696,
+    "lng": 91.0994,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_bandarban",
+    "nameEn": "Bandarban",
+    "nameBn": "বান্দরবান",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.1953,
+    "lng": 92.2184,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_khagrachhari",
+    "nameEn": "Khagrachhari",
+    "nameBn": "খাগড়াছড়ি",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.1193,
+    "lng": 91.9847,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_rangamati",
+    "nameEn": "Rangamati",
+    "nameBn": "রাঙ্গামাটি",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.6533,
+    "lng": 92.1753,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_sylhet",
+    "nameEn": "Sylhet",
+    "nameBn": "সিলেট",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.8949,
+    "lng": 91.8687,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_moulvibazar",
+    "nameEn": "Moulvibazar",
+    "nameBn": "মৌলভীবাজার",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.4829,
+    "lng": 91.7774,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_habiganj",
+    "nameEn": "Habiganj",
+    "nameBn": "হবিগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.3749,
+    "lng": 91.4155,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_sunamganj",
+    "nameEn": "Sunamganj",
+    "nameBn": "সুনামগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.0658,
+    "lng": 91.395,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_rajshahi",
+    "nameEn": "Rajshahi",
+    "nameBn": "রাজশাহী",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.3745,
+    "lng": 88.6042,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_bogura",
+    "nameEn": "Bogura",
+    "nameBn": "বগুড়া",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.8465,
+    "lng": 89.3777,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_joypurhat",
+    "nameEn": "Joypurhat",
+    "nameBn": "জয়পুরহাট",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.0968,
+    "lng": 89.0227,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_naogaon",
+    "nameEn": "Naogaon",
+    "nameBn": "নওগাঁ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.7936,
+    "lng": 88.9318,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_natore",
+    "nameEn": "Natore",
+    "nameBn": "নাটোর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.4206,
+    "lng": 88.9324,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_chapai",
+    "nameEn": "Chapainawabganj",
+    "nameBn": "চাঁপাইনবাবগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.5965,
+    "lng": 88.2775,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_pabna",
+    "nameEn": "Pabna",
+    "nameBn": "পাবনা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.0064,
+    "lng": 89.2372,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_sirajganj",
+    "nameEn": "Sirajganj",
+    "nameBn": "সিরাজগঞ্জ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.4534,
+    "lng": 89.7008,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_khulna",
+    "nameEn": "Khulna",
+    "nameBn": "খুলনা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.8456,
+    "lng": 89.5403,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_bagerhat",
+    "nameEn": "Bagerhat",
+    "nameBn": "বাগেরহাট",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.6516,
+    "lng": 89.7859,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_chuadanga",
+    "nameEn": "Chuadanga",
+    "nameBn": "চুয়াডাঙ্গা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.6402,
+    "lng": 88.8418,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_jashore",
+    "nameEn": "Jashore",
+    "nameBn": "যশোর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.1664,
+    "lng": 89.2081,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_jhenaidah",
+    "nameEn": "Jhenaidah",
+    "nameBn": "ঝিনাইদহ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.545,
+    "lng": 89.1726,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_kushtia",
+    "nameEn": "Kushtia",
+    "nameBn": "কুষ্টিয়া",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.9013,
+    "lng": 89.1205,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_magura",
+    "nameEn": "Magura",
+    "nameBn": "মাগুরা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.4873,
+    "lng": 89.4198,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_meherpur",
+    "nameEn": "Meherpur",
+    "nameBn": "মেহেরপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.7622,
+    "lng": 88.6318,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_narail",
+    "nameEn": "Narail",
+    "nameBn": "নড়াইল",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 23.1725,
+    "lng": 89.5127,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_satkhira",
+    "nameEn": "Satkhira",
+    "nameBn": "সাতক্ষীরা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.7185,
+    "lng": 89.0705,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_barishal",
+    "nameEn": "Barishal",
+    "nameBn": "বরিশাল",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.701,
+    "lng": 90.3535,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_barguna",
+    "nameEn": "Barguna",
+    "nameBn": "বরগুনা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.0953,
+    "lng": 90.1121,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_bhola",
+    "nameEn": "Bhola",
+    "nameBn": "ভোলা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.6859,
+    "lng": 90.6481,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_jhalokati",
+    "nameEn": "Jhalokati",
+    "nameBn": "ঝালকাঠি",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.6406,
+    "lng": 90.1987,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_patuakhali",
+    "nameEn": "Patuakhali",
+    "nameBn": "পটুয়াখালী",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.3596,
+    "lng": 90.3299,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_pirojpur",
+    "nameEn": "Pirojpur",
+    "nameBn": "পিরোজপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 22.5841,
+    "lng": 89.972,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_rangpur",
+    "nameEn": "Rangpur",
+    "nameBn": "রংপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.7439,
+    "lng": 89.2752,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_dinajpur",
+    "nameEn": "Dinajpur",
+    "nameBn": "দিনাজপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.6217,
+    "lng": 88.6355,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_gaibandha",
+    "nameEn": "Gaibandha",
+    "nameBn": "গাইবান্ধা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.3288,
+    "lng": 89.5408,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_kurigram",
+    "nameEn": "Kurigram",
+    "nameBn": "কুড়িগ্রাম",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.8054,
+    "lng": 89.6362,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_lalmonirhat",
+    "nameEn": "Lalmonirhat",
+    "nameBn": "লালমনিরহাট",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.9923,
+    "lng": 89.2847,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_nilphamari",
+    "nameEn": "Nilphamari",
+    "nameBn": "নীলফামারী",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.9318,
+    "lng": 88.856,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_panchagarh",
+    "nameEn": "Panchagarh",
+    "nameBn": "পঞ্চগড়",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 26.3411,
+    "lng": 88.5542,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_thakurgaon",
+    "nameEn": "Thakurgaon",
+    "nameBn": "ঠাকুরগাঁও",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 26.0337,
+    "lng": 88.4617,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_mymensingh",
+    "nameEn": "Mymensingh",
+    "nameBn": "ময়মনসিংহ",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.7471,
+    "lng": 90.4203,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_jamalpur",
+    "nameEn": "Jamalpur",
+    "nameBn": "জামালপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.9375,
+    "lng": 89.9378,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_netrokona",
+    "nameEn": "Netrokona",
+    "nameBn": "নেত্রকোণা",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 24.8709,
+    "lng": 90.7279,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "bd_sherpur",
+    "nameEn": "Sherpur",
+    "nameBn": "শেরপুর",
+    "countryEn": "Bangladesh",
+    "countryBn": "বাংলাদেশ",
+    "lat": 25.0205,
+    "lng": 90.0153,
+    "timeZoneId": "Asia/Dhaka"
+  },
+  {
+    "id": "world_makkah",
+    "nameEn": "Makkah",
+    "nameBn": "মক্কা",
+    "countryEn": "Saudi Arabia",
+    "countryBn": "সৌদি আরব",
+    "lat": 21.4225,
+    "lng": 39.8262,
+    "timeZoneId": "Asia/Riyadh"
+  },
+  {
+    "id": "world_madinah",
+    "nameEn": "Madinah",
+    "nameBn": "মদিনা",
+    "countryEn": "Saudi Arabia",
+    "countryBn": "সৌদি আরব",
+    "lat": 24.5247,
+    "lng": 39.5692,
+    "timeZoneId": "Asia/Riyadh"
+  },
+  {
+    "id": "world_riyadh",
+    "nameEn": "Riyadh",
+    "nameBn": "রিয়াদ",
+    "countryEn": "Saudi Arabia",
+    "countryBn": "সৌদি আরব",
+    "lat": 24.7136,
+    "lng": 46.6753,
+    "timeZoneId": "Asia/Riyadh"
+  },
+  {
+    "id": "world_jeddah",
+    "nameEn": "Jeddah",
+    "nameBn": "জেদ্দা",
+    "countryEn": "Saudi Arabia",
+    "countryBn": "সৌদি আরব",
+    "lat": 21.4858,
+    "lng": 39.1925,
+    "timeZoneId": "Asia/Riyadh"
+  },
+  {
+    "id": "world_dubai",
+    "nameEn": "Dubai",
+    "nameBn": "দুবাই",
+    "countryEn": "UAE",
+    "countryBn": "সংযুক্ত আরব আমিরাত",
+    "lat": 25.2048,
+    "lng": 55.2708,
+    "timeZoneId": "Asia/Dubai"
+  },
+  {
+    "id": "world_abudhabi",
+    "nameEn": "Abu Dhabi",
+    "nameBn": "আবুধাবি",
+    "countryEn": "UAE",
+    "countryBn": "সংযুক্ত আরব আমিরাত",
+    "lat": 24.4539,
+    "lng": 54.3773,
+    "timeZoneId": "Asia/Dubai"
+  },
+  {
+    "id": "world_doha",
+    "nameEn": "Doha",
+    "nameBn": "দোহা",
+    "countryEn": "Qatar",
+    "countryBn": "কাতার",
+    "lat": 25.2854,
+    "lng": 51.531,
+    "timeZoneId": "Asia/Qatar"
+  },
+  {
+    "id": "world_kuwait",
+    "nameEn": "Kuwait City",
+    "nameBn": "কুয়েত সিটি",
+    "countryEn": "Kuwait",
+    "countryBn": "কুয়েত",
+    "lat": 29.3759,
+    "lng": 47.9774,
+    "timeZoneId": "Asia/Kuwait"
+  },
+  {
+    "id": "world_muscat",
+    "nameEn": "Muscat",
+    "nameBn": "মাস্কাট",
+    "countryEn": "Oman",
+    "countryBn": "ওমান",
+    "lat": 23.588,
+    "lng": 58.3829,
+    "timeZoneId": "Asia/Muscat"
+  },
+  {
+    "id": "world_manama",
+    "nameEn": "Manama",
+    "nameBn": "মানামা",
+    "countryEn": "Bahrain",
+    "countryBn": "বাহরাইন",
+    "lat": 26.2285,
+    "lng": 50.586,
+    "timeZoneId": "Asia/Bahrain"
+  },
+  {
+    "id": "world_cairo",
+    "nameEn": "Cairo",
+    "nameBn": "কায়রো",
+    "countryEn": "Egypt",
+    "countryBn": "মিশর",
+    "lat": 30.0444,
+    "lng": 31.2357,
+    "timeZoneId": "Africa/Cairo"
+  },
+  {
+    "id": "world_istanbul",
+    "nameEn": "Istanbul",
+    "nameBn": "ইস্তাম্বুল",
+    "countryEn": "Turkey",
+    "countryBn": "তুরস্ক",
+    "lat": 41.0082,
+    "lng": 28.9784,
+    "timeZoneId": "Europe/Istanbul"
+  },
+  {
+    "id": "world_ankara",
+    "nameEn": "Ankara",
+    "nameBn": "আঙ্কারা",
+    "countryEn": "Turkey",
+    "countryBn": "তুরস্ক",
+    "lat": 39.9334,
+    "lng": 32.8597,
+    "timeZoneId": "Europe/Istanbul"
+  },
+  {
+    "id": "world_baghdad",
+    "nameEn": "Baghdad",
+    "nameBn": "বাগদাদ",
+    "countryEn": "Iraq",
+    "countryBn": "ইরাক",
+    "lat": 33.3152,
+    "lng": 44.3661,
+    "timeZoneId": "Asia/Baghdad"
+  },
+  {
+    "id": "world_tehran",
+    "nameEn": "Tehran",
+    "nameBn": "তেহরান",
+    "countryEn": "Iran",
+    "countryBn": "ইরান",
+    "lat": 35.6892,
+    "lng": 51.389,
+    "timeZoneId": "Asia/Tehran"
+  },
+  {
+    "id": "world_jerusalem",
+    "nameEn": "Jerusalem",
+    "nameBn": "জেরুজালেম",
+    "countryEn": "Palestine/Israel",
+    "countryBn": "ফিলিস্তিন/ইসরায়েল",
+    "lat": 31.7683,
+    "lng": 35.2137,
+    "timeZoneId": "Asia/Jerusalem"
+  },
+  {
+    "id": "world_amman",
+    "nameEn": "Amman",
+    "nameBn": "আম্মান",
+    "countryEn": "Jordan",
+    "countryBn": "জর্ডান",
+    "lat": 31.9454,
+    "lng": 35.9284,
+    "timeZoneId": "Asia/Amman"
+  },
+  {
+    "id": "world_beirut",
+    "nameEn": "Beirut",
+    "nameBn": "বৈরুত",
+    "countryEn": "Lebanon",
+    "countryBn": "লেবানন",
+    "lat": 33.8938,
+    "lng": 35.5018,
+    "timeZoneId": "Asia/Beirut"
+  },
+  {
+    "id": "world_karachi",
+    "nameEn": "Karachi",
+    "nameBn": "করাচি",
+    "countryEn": "Pakistan",
+    "countryBn": "পাকিস্তান",
+    "lat": 24.8607,
+    "lng": 67.0011,
+    "timeZoneId": "Asia/Karachi"
+  },
+  {
+    "id": "world_lahore",
+    "nameEn": "Lahore",
+    "nameBn": "লাহোর",
+    "countryEn": "Pakistan",
+    "countryBn": "পাকিস্তান",
+    "lat": 31.5204,
+    "lng": 74.3587,
+    "timeZoneId": "Asia/Karachi"
+  },
+  {
+    "id": "world_islamabad",
+    "nameEn": "Islamabad",
+    "nameBn": "ইসলামাবাদ",
+    "countryEn": "Pakistan",
+    "countryBn": "পাকিস্তান",
+    "lat": 33.6844,
+    "lng": 73.0479,
+    "timeZoneId": "Asia/Karachi"
+  },
+  {
+    "id": "world_delhi",
+    "nameEn": "New Delhi",
+    "nameBn": "নয়াদিল্লি",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 28.6139,
+    "lng": 77.209,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_mumbai",
+    "nameEn": "Mumbai",
+    "nameBn": "মুম্বাই",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 19.076,
+    "lng": 72.8777,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_kolkata",
+    "nameEn": "Kolkata",
+    "nameBn": "কলকাতা",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 22.5726,
+    "lng": 88.3639,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_chennai",
+    "nameEn": "Chennai",
+    "nameBn": "চেন্নাই",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 13.0827,
+    "lng": 80.2707,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_bengaluru",
+    "nameEn": "Bengaluru",
+    "nameBn": "বেঙ্গালুরু",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 12.9716,
+    "lng": 77.5946,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_hyderabad",
+    "nameEn": "Hyderabad",
+    "nameBn": "হায়দরাবাদ",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 17.385,
+    "lng": 78.4867,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_varanasi",
+    "nameEn": "Varanasi",
+    "nameBn": "বারাণসী",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 25.3176,
+    "lng": 82.9739,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_bodhgaya",
+    "nameEn": "Bodh Gaya",
+    "nameBn": "বোধগয়া",
+    "countryEn": "India",
+    "countryBn": "ভারত",
+    "lat": 24.6961,
+    "lng": 84.9869,
+    "timeZoneId": "Asia/Kolkata"
+  },
+  {
+    "id": "world_colombo",
+    "nameEn": "Colombo",
+    "nameBn": "কলম্বো",
+    "countryEn": "Sri Lanka",
+    "countryBn": "শ্রীলঙ্কা",
+    "lat": 6.9271,
+    "lng": 79.8612,
+    "timeZoneId": "Asia/Colombo"
+  },
+  {
+    "id": "world_kathmandu",
+    "nameEn": "Kathmandu",
+    "nameBn": "কাঠমান্ডু",
+    "countryEn": "Nepal",
+    "countryBn": "নেপাল",
+    "lat": 27.7172,
+    "lng": 85.324,
+    "timeZoneId": "Asia/Kathmandu"
+  },
+  {
+    "id": "world_thimphu",
+    "nameEn": "Thimphu",
+    "nameBn": "থিম্পু",
+    "countryEn": "Bhutan",
+    "countryBn": "ভুটান",
+    "lat": 27.4728,
+    "lng": 89.6393,
+    "timeZoneId": "Asia/Thimphu"
+  },
+  {
+    "id": "world_kualalumpur",
+    "nameEn": "Kuala Lumpur",
+    "nameBn": "কুয়ালালামপুর",
+    "countryEn": "Malaysia",
+    "countryBn": "মালয়েশিয়া",
+    "lat": 3.139,
+    "lng": 101.6869,
+    "timeZoneId": "Asia/Kuala_Lumpur"
+  },
+  {
+    "id": "world_jakarta",
+    "nameEn": "Jakarta",
+    "nameBn": "জাকার্তা",
+    "countryEn": "Indonesia",
+    "countryBn": "ইন্দোনেশিয়া",
+    "lat": -6.2088,
+    "lng": 106.8456,
+    "timeZoneId": "Asia/Jakarta"
+  },
+  {
+    "id": "world_singapore",
+    "nameEn": "Singapore",
+    "nameBn": "সিঙ্গাপুর",
+    "countryEn": "Singapore",
+    "countryBn": "সিঙ্গাপুর",
+    "lat": 1.3521,
+    "lng": 103.8198,
+    "timeZoneId": "Asia/Singapore"
+  },
+  {
+    "id": "world_bangkok",
+    "nameEn": "Bangkok",
+    "nameBn": "ব্যাংকক",
+    "countryEn": "Thailand",
+    "countryBn": "থাইল্যান্ড",
+    "lat": 13.7563,
+    "lng": 100.5018,
+    "timeZoneId": "Asia/Bangkok"
+  },
+  {
+    "id": "world_yangon",
+    "nameEn": "Yangon",
+    "nameBn": "ইয়াঙ্গুন",
+    "countryEn": "Myanmar",
+    "countryBn": "মিয়ানমার",
+    "lat": 16.8661,
+    "lng": 96.1951,
+    "timeZoneId": "Asia/Yangon"
+  },
+  {
+    "id": "world_manila",
+    "nameEn": "Manila",
+    "nameBn": "ম্যানিলা",
+    "countryEn": "Philippines",
+    "countryBn": "ফিলিপাইন",
+    "lat": 14.5995,
+    "lng": 120.9842,
+    "timeZoneId": "Asia/Manila"
+  },
+  {
+    "id": "world_tokyo",
+    "nameEn": "Tokyo",
+    "nameBn": "টোকিও",
+    "countryEn": "Japan",
+    "countryBn": "জাপান",
+    "lat": 35.6762,
+    "lng": 139.6503,
+    "timeZoneId": "Asia/Tokyo"
+  },
+  {
+    "id": "world_kyoto",
+    "nameEn": "Kyoto",
+    "nameBn": "কিয়োটো",
+    "countryEn": "Japan",
+    "countryBn": "জাপান",
+    "lat": 35.0116,
+    "lng": 135.7681,
+    "timeZoneId": "Asia/Tokyo"
+  },
+  {
+    "id": "world_seoul",
+    "nameEn": "Seoul",
+    "nameBn": "সিউল",
+    "countryEn": "South Korea",
+    "countryBn": "দক্ষিণ কোরিয়া",
+    "lat": 37.5665,
+    "lng": 126.978,
+    "timeZoneId": "Asia/Seoul"
+  },
+  {
+    "id": "world_beijing",
+    "nameEn": "Beijing",
+    "nameBn": "বেইজিং",
+    "countryEn": "China",
+    "countryBn": "চীন",
+    "lat": 39.9042,
+    "lng": 116.4074,
+    "timeZoneId": "Asia/Shanghai"
+  },
+  {
+    "id": "world_shanghai",
+    "nameEn": "Shanghai",
+    "nameBn": "সাংহাই",
+    "countryEn": "China",
+    "countryBn": "চীন",
+    "lat": 31.2304,
+    "lng": 121.4737,
+    "timeZoneId": "Asia/Shanghai"
+  },
+  {
+    "id": "world_hongkong",
+    "nameEn": "Hong Kong",
+    "nameBn": "হংকং",
+    "countryEn": "Hong Kong",
+    "countryBn": "হংকং",
+    "lat": 22.3193,
+    "lng": 114.1694,
+    "timeZoneId": "Asia/Hong_Kong"
+  },
+  {
+    "id": "world_london",
+    "nameEn": "London",
+    "nameBn": "লন্ডন",
+    "countryEn": "United Kingdom",
+    "countryBn": "যুক্তরাজ্য",
+    "lat": 51.5074,
+    "lng": -0.1278,
+    "timeZoneId": "Europe/London"
+  },
+  {
+    "id": "world_manchester",
+    "nameEn": "Manchester",
+    "nameBn": "ম্যানচেস্টার",
+    "countryEn": "United Kingdom",
+    "countryBn": "যুক্তরাজ্য",
+    "lat": 53.4808,
+    "lng": -2.2426,
+    "timeZoneId": "Europe/London"
+  },
+  {
+    "id": "world_birmingham",
+    "nameEn": "Birmingham",
+    "nameBn": "বার্মিংহাম",
+    "countryEn": "United Kingdom",
+    "countryBn": "যুক্তরাজ্য",
+    "lat": 52.4862,
+    "lng": -1.8904,
+    "timeZoneId": "Europe/London"
+  },
+  {
+    "id": "world_paris",
+    "nameEn": "Paris",
+    "nameBn": "প্যারিস",
+    "countryEn": "France",
+    "countryBn": "ফ্রান্স",
+    "lat": 48.8566,
+    "lng": 2.3522,
+    "timeZoneId": "Europe/Paris"
+  },
+  {
+    "id": "world_berlin",
+    "nameEn": "Berlin",
+    "nameBn": "বার্লিন",
+    "countryEn": "Germany",
+    "countryBn": "জার্মানি",
+    "lat": 52.52,
+    "lng": 13.405,
+    "timeZoneId": "Europe/Berlin"
+  },
+  {
+    "id": "world_frankfurt",
+    "nameEn": "Frankfurt",
+    "nameBn": "ফ্রাঙ্কফুর্ট",
+    "countryEn": "Germany",
+    "countryBn": "জার্মানি",
+    "lat": 50.1109,
+    "lng": 8.6821,
+    "timeZoneId": "Europe/Berlin"
+  },
+  {
+    "id": "world_rome",
+    "nameEn": "Rome",
+    "nameBn": "রোম",
+    "countryEn": "Italy",
+    "countryBn": "ইতালি",
+    "lat": 41.9028,
+    "lng": 12.4964,
+    "timeZoneId": "Europe/Rome"
+  },
+  {
+    "id": "world_vatican",
+    "nameEn": "Vatican City",
+    "nameBn": "ভ্যাটিকান সিটি",
+    "countryEn": "Vatican",
+    "countryBn": "ভ্যাটিকান",
+    "lat": 41.9029,
+    "lng": 12.4534,
+    "timeZoneId": "Europe/Vatican"
+  },
+  {
+    "id": "world_madrid",
+    "nameEn": "Madrid",
+    "nameBn": "মাদ্রিদ",
+    "countryEn": "Spain",
+    "countryBn": "স্পেন",
+    "lat": 40.4168,
+    "lng": -3.7038,
+    "timeZoneId": "Europe/Madrid"
+  },
+  {
+    "id": "world_barcelona",
+    "nameEn": "Barcelona",
+    "nameBn": "বার্সেলোনা",
+    "countryEn": "Spain",
+    "countryBn": "স্পেন",
+    "lat": 41.3879,
+    "lng": 2.1699,
+    "timeZoneId": "Europe/Madrid"
+  },
+  {
+    "id": "world_amsterdam",
+    "nameEn": "Amsterdam",
+    "nameBn": "আমস্টারডাম",
+    "countryEn": "Netherlands",
+    "countryBn": "নেদারল্যান্ডস",
+    "lat": 52.3676,
+    "lng": 4.9041,
+    "timeZoneId": "Europe/Amsterdam"
+  },
+  {
+    "id": "world_brussels",
+    "nameEn": "Brussels",
+    "nameBn": "ব্রাসেলস",
+    "countryEn": "Belgium",
+    "countryBn": "বেলজিয়াম",
+    "lat": 50.8503,
+    "lng": 4.3517,
+    "timeZoneId": "Europe/Brussels"
+  },
+  {
+    "id": "world_vienna",
+    "nameEn": "Vienna",
+    "nameBn": "ভিয়েনা",
+    "countryEn": "Austria",
+    "countryBn": "অস্ট্রিয়া",
+    "lat": 48.2082,
+    "lng": 16.3738,
+    "timeZoneId": "Europe/Vienna"
+  },
+  {
+    "id": "world_zurich",
+    "nameEn": "Zurich",
+    "nameBn": "জুরিখ",
+    "countryEn": "Switzerland",
+    "countryBn": "সুইজারল্যান্ড",
+    "lat": 47.3769,
+    "lng": 8.5417,
+    "timeZoneId": "Europe/Zurich"
+  },
+  {
+    "id": "world_geneva",
+    "nameEn": "Geneva",
+    "nameBn": "জেনেভা",
+    "countryEn": "Switzerland",
+    "countryBn": "সুইজারল্যান্ড",
+    "lat": 46.2044,
+    "lng": 6.1432,
+    "timeZoneId": "Europe/Zurich"
+  },
+  {
+    "id": "world_stockholm",
+    "nameEn": "Stockholm",
+    "nameBn": "স্টকহোম",
+    "countryEn": "Sweden",
+    "countryBn": "সুইডেন",
+    "lat": 59.3293,
+    "lng": 18.0686,
+    "timeZoneId": "Europe/Stockholm"
+  },
+  {
+    "id": "world_oslo",
+    "nameEn": "Oslo",
+    "nameBn": "ওসলো",
+    "countryEn": "Norway",
+    "countryBn": "নরওয়ে",
+    "lat": 59.9139,
+    "lng": 10.7522,
+    "timeZoneId": "Europe/Oslo"
+  },
+  {
+    "id": "world_moscow",
+    "nameEn": "Moscow",
+    "nameBn": "মস্কো",
+    "countryEn": "Russia",
+    "countryBn": "রাশিয়া",
+    "lat": 55.7558,
+    "lng": 37.6173,
+    "timeZoneId": "Europe/Moscow"
+  },
+  {
+    "id": "world_athens",
+    "nameEn": "Athens",
+    "nameBn": "অ্যাথেন্স",
+    "countryEn": "Greece",
+    "countryBn": "গ্রিস",
+    "lat": 37.9838,
+    "lng": 23.7275,
+    "timeZoneId": "Europe/Athens"
+  },
+  {
+    "id": "world_nyc",
+    "nameEn": "New York",
+    "nameBn": "নিউ ইয়র্ক",
+    "countryEn": "United States",
+    "countryBn": "যুক্তরাষ্ট্র",
+    "lat": 40.7128,
+    "lng": -74.006,
+    "timeZoneId": "America/New_York"
+  },
+  {
+    "id": "world_dc",
+    "nameEn": "Washington, D.C.",
+    "nameBn": "ওয়াশিংটন ডিসি",
+    "countryEn": "United States",
+    "countryBn": "যুক্তরাষ্ট্র",
+    "lat": 38.9072,
+    "lng": -77.0369,
+    "timeZoneId": "America/New_York"
+  },
+  {
+    "id": "world_chicago",
+    "nameEn": "Chicago",
+    "nameBn": "শিকাগো",
+    "countryEn": "United States",
+    "countryBn": "যুক্তরাষ্ট্র",
+    "lat": 41.8781,
+    "lng": -87.6298,
+    "timeZoneId": "America/Chicago"
+  },
+  {
+    "id": "world_houston",
+    "nameEn": "Houston",
+    "nameBn": "হিউস্টন",
+    "countryEn": "United States",
+    "countryBn": "যুক্তরাষ্ট্র",
+    "lat": 29.7604,
+    "lng": -95.3698,
+    "timeZoneId": "America/Chicago"
+  },
+  {
+    "id": "world_dallas",
+    "nameEn": "Dallas",
+    "nameBn": "ডালাস",
+    "countryEn": "United States",
+    "countryBn": "যুক্তরাষ্ট্র",
+    "lat": 32.7767,
+    "lng": -96.797,
+    "timeZoneId": "America/Chicago"
+  },
+  {
+    "id": "world_la",
+    "nameEn": "Los Angeles",
+    "nameBn": "লস অ্যাঞ্জেলেস",
+    "countryEn": "United States",
+    "countryBn": "যুক্তরাষ্ট্র",
+    "lat": 34.0522,
+    "lng": -118.2437,
+    "timeZoneId": "America/Los_Angeles"
+  },
+  {
+    "id": "world_sf",
+    "nameEn": "San Francisco",
+    "nameBn": "সান ফ্রান্সিসকো",
+    "countryEn": "United States",
+    "countryBn": "যুক্তরাষ্ট্র",
+    "lat": 37.7749,
+    "lng": -122.4194,
+    "timeZoneId": "America/Los_Angeles"
+  },
+  {
+    "id": "world_toronto",
+    "nameEn": "Toronto",
+    "nameBn": "টরন্টো",
+    "countryEn": "Canada",
+    "countryBn": "কানাডা",
+    "lat": 43.6532,
+    "lng": -79.3832,
+    "timeZoneId": "America/Toronto"
+  },
+  {
+    "id": "world_montreal",
+    "nameEn": "Montreal",
+    "nameBn": "মন্ট্রিল",
+    "countryEn": "Canada",
+    "countryBn": "কানাডা",
+    "lat": 45.5017,
+    "lng": -73.5673,
+    "timeZoneId": "America/Toronto"
+  },
+  {
+    "id": "world_vancouver",
+    "nameEn": "Vancouver",
+    "nameBn": "ভ্যাঙ্কুভার",
+    "countryEn": "Canada",
+    "countryBn": "কানাডা",
+    "lat": 49.2827,
+    "lng": -123.1207,
+    "timeZoneId": "America/Vancouver"
+  },
+  {
+    "id": "world_mexico",
+    "nameEn": "Mexico City",
+    "nameBn": "মেক্সিকো সিটি",
+    "countryEn": "Mexico",
+    "countryBn": "মেক্সিকো",
+    "lat": 19.4326,
+    "lng": -99.1332,
+    "timeZoneId": "America/Mexico_City"
+  },
+  {
+    "id": "world_sydney",
+    "nameEn": "Sydney",
+    "nameBn": "সিডনি",
+    "countryEn": "Australia",
+    "countryBn": "অস্ট্রেলিয়া",
+    "lat": -33.8688,
+    "lng": 151.2093,
+    "timeZoneId": "Australia/Sydney"
+  },
+  {
+    "id": "world_melbourne",
+    "nameEn": "Melbourne",
+    "nameBn": "মেলবোর্ন",
+    "countryEn": "Australia",
+    "countryBn": "অস্ট্রেলিয়া",
+    "lat": -37.8136,
+    "lng": 144.9631,
+    "timeZoneId": "Australia/Melbourne"
+  },
+  {
+    "id": "world_auckland",
+    "nameEn": "Auckland",
+    "nameBn": "অকল্যান্ড",
+    "countryEn": "New Zealand",
+    "countryBn": "নিউজিল্যান্ড",
+    "lat": -36.8485,
+    "lng": 174.7633,
+    "timeZoneId": "Pacific/Auckland"
+  },
+  {
+    "id": "world_johannesburg",
+    "nameEn": "Johannesburg",
+    "nameBn": "জোহানেসবার্গ",
+    "countryEn": "South Africa",
+    "countryBn": "দক্ষিণ আফ্রিকা",
+    "lat": -26.2041,
+    "lng": 28.0473,
+    "timeZoneId": "Africa/Johannesburg"
+  },
+  {
+    "id": "world_capetown",
+    "nameEn": "Cape Town",
+    "nameBn": "কেপটাউন",
+    "countryEn": "South Africa",
+    "countryBn": "দক্ষিণ আফ্রিকা",
+    "lat": -33.9249,
+    "lng": 18.4241,
+    "timeZoneId": "Africa/Johannesburg"
+  },
+  {
+    "id": "world_nairobi",
+    "nameEn": "Nairobi",
+    "nameBn": "নাইরোবি",
+    "countryEn": "Kenya",
+    "countryBn": "কেনিয়া",
+    "lat": -1.2921,
+    "lng": 36.8219,
+    "timeZoneId": "Africa/Nairobi"
+  },
+  {
+    "id": "world_lagos",
+    "nameEn": "Lagos",
+    "nameBn": "লাগোস",
+    "countryEn": "Nigeria",
+    "countryBn": "নাইজেরিয়া",
+    "lat": 6.5244,
+    "lng": 3.3792,
+    "timeZoneId": "Africa/Lagos"
+  },
+  {
+    "id": "world_casablanca",
+    "nameEn": "Casablanca",
+    "nameBn": "কাসাব্লাঙ্কা",
+    "countryEn": "Morocco",
+    "countryBn": "মরক্কো",
+    "lat": 33.5731,
+    "lng": -7.5898,
+    "timeZoneId": "Africa/Casablanca"
+  }
+]

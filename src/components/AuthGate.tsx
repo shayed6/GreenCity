@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Leaf, ShieldCheck, ArrowUpRight, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Leaf, ShieldCheck, ArrowUpRight, AlertCircle, CheckCircle2, UserPlus } from 'lucide-react';
 import {
   isFirebaseClientConfigured,
   loginWithGoogle,
@@ -10,28 +10,44 @@ import {
 } from '../lib/firebase';
 import type { AppConfig } from '../types';
 
+export const PENDING_REF_CODE_KEY = 'gc_pending_ref_code';
+
 interface Props {
   config: AppConfig | null;
-  apiFallbackUrl?: string | null;
   notify: (s: string) => void;
 }
 
-export function AuthGate({ config, apiFallbackUrl, notify }: Props) {
+export function AuthGate({ config, notify }: Props) {
   const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [referralCode, setReferralCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
   const ready = isFirebaseClientConfigured;
 
+  const savePendingReferral = () => {
+    const clean = referralCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    try {
+      if (clean.length >= 6 && clean.length <= 16) {
+        sessionStorage.setItem(PENDING_REF_CODE_KEY, clean);
+      } else {
+        sessionStorage.removeItem(PENDING_REF_CODE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleGoogle = async () => {
     setError('');
     setInfo('');
     setLoading(true);
     try {
+      savePendingReferral();
       await loginWithGoogle();
       notify('Google দিয়ে সফলভাবে সাইন ইন হয়েছে');
     } catch (e) {
@@ -51,6 +67,7 @@ export function AuthGate({ config, apiFallbackUrl, notify }: Props) {
         await loginWithEmail(email, password);
         notify('সফলভাবে সাইন ইন হয়েছে');
       } else if (mode === 'signup') {
+        savePendingReferral();
         await signUpWithEmail(name, email, password);
         notify('অ্যাকাউন্ট তৈরি হয়েছে! যাচাই লিংক আপনার ইমেইলে পাঠানো হয়েছে।');
       } else {
@@ -77,15 +94,15 @@ export function AuthGate({ config, apiFallbackUrl, notify }: Props) {
               <small>GROW A GREENER FUTURE</small>
             </div>
           </div>
-          <h1>প্রতিদিনের সবুজ কাজে<br /><em>বাস্তব লেজার-ভিত্তিক রিওয়ার্ড।</em></h1>
-          <p>Firebase Authentication দিয়ে নিরাপদ প্রবেশ এবং Cloudflare Workers + D1-তে অপরিবর্তনীয় কয়েন লেজার।</p>
+          <h1>প্রতিদিনের সবুজ কাজে<br /><em>নিরাপদ লেজার-ভিত্তিক রিওয়ার্ড।</em></h1>
+          <p>Cloudflare Workers (static assets) ও Firebase Free Spark (Auth + Firestore) দিয়ে পরিচালিত সম্পূর্ণ অপরিবর্তনীয় কয়েন লেজার।</p>
           <div className="auth-points">
-            <div><ShieldCheck size={16} /> কোনো ডেমো কয়েন নেই — ইমেইল যাচাই (verify) না করলে কয়েন অর্জন করা যাবে না।</div>
-            <div><ShieldCheck size={16} /> অ্যাডমিন অ্যাক্সেস কেবল সার্ভারের ADMIN_EMAIL-এর যাচাইকৃত অ্যাকাউন্টের জন্য।</div>
+            <div><ShieldCheck size={16} /> ইমেইল যাচাই (verify) না করলে কোনো কয়েন অর্জন বা লেনদেন করা যাবে না।</div>
+            <div><ShieldCheck size={16} /> প্রতিটি কয়েন পূর্ণসংখ্যায় (১ কয়েন = ১০০ একক) এবং একই ট্রানজ্যাকশনে ব্যালেন্স ও লেজার যাচাইকৃত।</div>
           </div>
           {config && (
             <div className="runtime-badge">
-              রানটাইম: <b>{config.runtime}</b> • Firebase Auth: <b>{ready && config.firebaseAuthConfigured ? 'সক্রিয়' : 'কনফিগার প্রয়োজন'}</b> • Turnstile: <b>{config.turnstileConfigured ? 'সক্রিয়' : 'কনফিগার প্রয়োজন'}</b>
+              ব্যাকএন্ড: <b>Firebase Spark (Firestore)</b> • Firebase Auth: <b>{ready ? 'সক্রিয়' : 'কনফিগার প্রয়োজন'}</b>
             </div>
           )}
         </div>
@@ -110,13 +127,6 @@ export function AuthGate({ config, apiFallbackUrl, notify }: Props) {
             </div>
           )}
 
-          {apiFallbackUrl && (
-            <div className="info-banner" style={{ marginBottom: 12 }}>
-              <AlertCircle size={15} />
-              <span><code>{apiFallbackUrl}</code> থেকে API JSON উত্তর আসেনি। প্রিভিউয়ের জন্য একই অরিজিন <code>/api</code> ব্যবহার করা হচ্ছে।</span>
-            </div>
-          )}
-
           {mode !== 'forgot' && (
             <>
               <button type="button" className="google-auth-btn" onClick={() => void handleGoogle()} disabled={!ready || loading}>
@@ -134,10 +144,24 @@ export function AuthGate({ config, apiFallbackUrl, notify }: Props) {
 
           <form onSubmit={submit} className="gc-form">
             {mode === 'signup' && (
-              <label>
-                <span>পূর্ণ নাম</span>
-                <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="আপনার নাম" required minLength={2} maxLength={80} />
-              </label>
+              <>
+                <label>
+                  <span>পূর্ণ নাম</span>
+                  <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="আপনার নাম" required minLength={2} maxLength={80} />
+                </label>
+                <label>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <UserPlus size={13} /> রেফারেল কোড (ঐচ্ছিক)
+                  </span>
+                  <input
+                    type="text"
+                    value={referralCode}
+                    onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                    placeholder="বন্ধুর কোড থাকলে লিখুন"
+                    maxLength={16}
+                  />
+                </label>
+              </>
             )}
             <label>
               <span>ইমেইল ঠিকানা</span>
@@ -153,7 +177,7 @@ export function AuthGate({ config, apiFallbackUrl, notify }: Props) {
             {mode === 'login' && (
               <div style={{ textAlign: 'right', marginTop: -4 }}>
                 <button type="button" className="text-link" onClick={() => { setMode('forgot'); setError(''); setInfo(''); }}>
-                  Forgot password?
+                  পাসওয়ার্ড ভুলে গেছেন?
                 </button>
               </div>
             )}

@@ -2,10 +2,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Leaf, LayoutDashboard, CircleHelp, Gift, TreePine, Wallet, Tv, Trophy,
   Target, UserRound, Menu, Bell, ChevronRight, Coins, Sprout,
-  Droplets, MapPin, Play, CheckCircle2, ArrowUpRight,
-  Plus, Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Link2
+  Play, CheckCircle2, ArrowUpRight, Copy, UserPlus,
+  Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Calculator
 } from 'lucide-react';
-import { apiRequest, fetchAppConfig, getApiFallbackUrl, saveTreePhotoUrl } from './lib/api';
 import {
   firebaseLogout,
   friendlyFirebaseError,
@@ -14,14 +13,44 @@ import {
   onAuthStateChanged,
   refreshFirebaseUser,
   resendVerificationEmail,
+  testFirestoreConnection,
+  type FirebaseUser,
 } from './lib/firebase';
+import {
+  claimDailyCheckin,
+  claimDailyScratch,
+  ensureUserProfile,
+  getNextQuizQuestion,
+  loadAppConfig,
+  loadDonationOrgs,
+  loadLeaderboard,
+  loadMyReferrals,
+  loadTvChannels,
+  loadWalletData,
+  requestRecharge,
+  submitDonation,
+  submitQuizAnswer,
+} from './lib/firestore';
 import { getPlatform } from './lib/platform';
-import { AuthGate } from './components/AuthGate';
+import { AuthGate, PENDING_REF_CODE_KEY } from './components/AuthGate';
 import { AdminPanel } from './components/AdminPanel';
-import { TurnstileWidget } from './components/TurnstileWidget';
-import type {
-  AppConfig, DashboardSummary, DonationOrg, LeaderEntry, Page, QuizQuestion,
-  TreeItem, TreeSpecies, TvChannel, UserProfile, WalletData
+import { CarbonCalculator } from './components/CarbonCalculator';
+import { TreePlantation } from './components/TreePlantation';
+import { TestAdModal } from './components/TestAdModal';
+import { IronMindHub } from './ironmind/IronMindHub';
+import {
+  REFERRAL_THRESHOLD_CENTS,
+  SCRATCH_CYCLE_CENTS,
+  type AppConfig,
+  type DashboardSummary,
+  type DonationOrg,
+  type LeaderEntry,
+  type Page,
+  type QuizQuestion,
+  type ReferralRecord,
+  type TvChannel,
+  type UserProfile,
+  type WalletData,
 } from './types';
 
 const baseNav: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
@@ -33,6 +62,8 @@ const baseNav: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'tv', label: 'লাইভ টিভি', icon: Tv },
   { id: 'leaderboard', label: 'লিডারবোর্ড', icon: Trophy },
   { id: 'missions', label: 'মিশন', icon: Target },
+  { id: 'carbon', label: 'কার্বন হিসাব', icon: Calculator },
+  { id: 'ironmind', label: 'IronMind', icon: ShieldCheck },
   { id: 'profile', label: 'প্রোফাইল', icon: UserRound },
 ];
 
@@ -45,9 +76,14 @@ const splitCoins = (n: number) => {
   };
 };
 
+function requireCurrentFbUser(): FirebaseUser {
+  const u = getFirebaseAuth()?.currentUser;
+  if (!u) throw new Error('আগে সাইন ইন করুন।');
+  return u;
+}
+
 function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [apiFallbackUrl, setApiFallbackUrl] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(isFirebaseClientConfigured);
@@ -57,37 +93,42 @@ function App() {
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState('');
   const [tab, setTab] = useState('সব');
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileTick, setTurnstileTick] = useState(0);
 
   const notify = useCallback((s: string) => {
     setToast(s);
-    window.setTimeout(() => setToast(''), 2800);
-  }, []);
-
-  const handleTurnstile = useCallback((t: string | null) => setTurnstileToken(t), []);
-  const bumpTurnstile = useCallback(() => {
-    setTurnstileToken(null);
-    setTurnstileTick((n) => n + 1);
+    window.setTimeout(() => setToast(''), 3200);
   }, []);
 
   const loadConfig = useCallback(async () => {
     try {
-      const cfg = await fetchAppConfig<AppConfig>();
+      const cfg = await loadAppConfig();
       setConfig(cfg);
-      setApiFallbackUrl(getApiFallbackUrl());
     } catch {
-      notify('সার্ভার কনফিগারেশন লোড করা যায়নি');
+      // ignore initial offline load
     }
-  }, [notify]);
+  }, []);
 
   useEffect(() => {
+    void testFirestoreConnection();
     void loadConfig();
   }, [loadConfig]);
 
   const refreshMe = useCallback(async (throwOnError = false) => {
+    const fbUser = getFirebaseAuth()?.currentUser;
+    if (!fbUser) return null;
     try {
-      const data = await apiRequest<{ user: UserProfile; summary: DashboardSummary }>('/api/me');
+      let pendingRef: string | null = null;
+      try {
+        pendingRef = sessionStorage.getItem(PENDING_REF_CODE_KEY);
+      } catch {
+        pendingRef = null;
+      }
+      const data = await ensureUserProfile(fbUser, pendingRef);
+      try {
+        if (pendingRef) sessionStorage.removeItem(PENDING_REF_CODE_KEY);
+      } catch {
+        // ignore
+      }
       setUser(data.user);
       setSummary(data.summary);
       setAuthSyncError('');
@@ -123,9 +164,8 @@ function App() {
       try {
         await fbUser.getIdToken();
         await refreshMe(true);
-        bumpTurnstile();
       } catch (e) {
-        const msg = e instanceof Error ? e.message : 'সার্ভারের সাথে অ্যাকাউন্ট সিঙ্ক করা যায়নি।';
+        const msg = e instanceof Error ? e.message : 'Firestore-এর সাথে অ্যাকাউন্ট সিঙ্ক করা যায়নি।';
         setUser(null);
         setSummary(null);
         setAuthSyncError(msg);
@@ -136,7 +176,7 @@ function App() {
     });
 
     return () => unsubscribe();
-  }, [refreshMe, bumpTurnstile, notify]);
+  }, [refreshMe, notify]);
 
   const logout = useCallback(async () => {
     try {
@@ -186,7 +226,7 @@ function App() {
         <div className="panel auth-loading">
           <div className="brand-mark"><Leaf size={23} /></div>
           <h3>অ্যাকাউন্ট যাচাই হচ্ছে…</h3>
-          <p className="muted">Firebase Authentication টোকেন সার্ভারের সাথে মেলানো হচ্ছে।</p>
+          <p className="muted">Firebase Authentication ও Firestore-এর সাথে তথ্য মেলানো হচ্ছে।</p>
         </div>
       </div>
     );
@@ -204,7 +244,7 @@ function App() {
             </div>
           </div>
         )}
-        <AuthGate config={config} apiFallbackUrl={apiFallbackUrl} notify={notify} />
+        <AuthGate config={config} notify={notify} />
         {toast && <div className="toast"><CheckCircle2 size={17} />{toast}</div>}
       </>
     );
@@ -221,16 +261,10 @@ function App() {
 
   const handleCheckIn = async () => {
     try {
-      const res = await apiRequest<{ reward: number; streak: number; user: UserProfile }>('/api/checkin', {
-        method: 'POST',
-        body: JSON.stringify({ turnstileToken }),
-      });
-      setUser(res.user);
-      bumpTurnstile();
+      const res = await claimDailyCheckin(requireCurrentFbUser());
       notify(`চেক-ইন সম্পন্ন! +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
       await refreshMe();
     } catch (e) {
-      bumpTurnstile();
       notify(e instanceof Error ? e.message : 'চেক-ইন ব্যর্থ');
     }
   };
@@ -275,7 +309,7 @@ function App() {
           <div className="top-left">
             <button className="menu-btn" onClick={() => setMenu(true)}><Menu /></button>
             <div>
-              <span className="eyebrow">GREEN LIVING • {config?.runtime === 'cloudflare-worker' ? 'WORKERS + D1' : 'SERVER LEDGER'}</span>
+              <span className="eyebrow">GREEN LIVING • FIREBASE SPARK</span>
               <h1>{nav.find((n) => n.id === page)?.label || 'হোম'}</h1>
             </div>
           </div>
@@ -301,65 +335,22 @@ function App() {
               </div>
             </div>
           )}
-          {page === 'home' && (
-            <Home
-              user={user}
-              summary={summary}
-              config={config}
-              onCheck={handleCheckIn}
-              go={go}
-              onTurnstile={handleTurnstile}
-              turnstileTick={turnstileTick}
-            />
-          )}
-          {page === 'quiz' && (
-            <Quiz
-              turnstileToken={turnstileToken}
-              onTurnstile={handleTurnstile}
-              turnstileTick={turnstileTick}
-              onBumpTurnstile={bumpTurnstile}
-              notify={notify}
-              onRefreshMe={refreshMeVoid}
-            />
-          )}
-          {page === 'scratch' && (
-            <Scratch
-              summary={summary}
-              turnstileToken={turnstileToken}
-              onTurnstile={handleTurnstile}
-              turnstileTick={turnstileTick}
-              onBumpTurnstile={bumpTurnstile}
-              notify={notify}
-              onRefreshMe={refreshMeVoid}
-            />
-          )}
-          {page === 'trees' && (
-            <Trees
-              user={user}
-              notify={notify}
-              onRefreshMe={refreshMeVoid}
-            />
-          )}
-          {page === 'wallet' && (
-            <WalletPage
-              user={user}
-              turnstileToken={turnstileToken}
-              onTurnstile={handleTurnstile}
-              turnstileTick={turnstileTick}
-              onBumpTurnstile={bumpTurnstile}
-              notify={notify}
-              onRefreshMe={refreshMeVoid}
-            />
-          )}
+          {page === 'home' && <Home user={user} summary={summary} config={config} onCheck={handleCheckIn} go={go} />}
+          {page === 'quiz' && <Quiz user={user} notify={notify} onRefreshMe={refreshMeVoid} />}
+          {page === 'scratch' && <Scratch user={user} summary={summary} config={config} notify={notify} onRefreshMe={refreshMeVoid} />}
+          {page === 'trees' && <TreePlantation user={user} notify={notify} onRefreshMe={refreshMeVoid} />}
+          {page === 'wallet' && <WalletPage user={user} notify={notify} onRefreshMe={refreshMeVoid} />}
           {page === 'tv' && <TV tab={tab} setTab={setTab} />}
           {page === 'leaderboard' && <Leaderboard currentUserId={user.id} />}
-          {page === 'missions' && <Missions user={user} summary={summary} />}
-          {page === 'profile' && <Profile user={user} summary={summary} config={config} onLogout={logout} notify={notify} />}
-          {page === 'admin' && user.role === 'admin' && <AdminPanel notify={notify} onRefreshMe={refreshMeVoid} onConfigUpdated={loadConfig} />}
+          {page === 'missions' && <Missions user={user} summary={summary} notify={notify} />}
+          {page === 'carbon' && <CarbonCalculator go={go} notify={notify} />}
+          {page === 'ironmind' && <IronMindHub user={user} notify={notify} />}
+          {page === 'profile' && <Profile user={user} summary={summary} onLogout={logout} notify={notify} />}
+          {page === 'admin' && user.role === 'admin' && <AdminPanel adminUid={user.id} notify={notify} onRefreshMe={refreshMeVoid} onConfigUpdated={loadConfig} />}
         </div>
         <footer className="footer">
           © 2026 GreenCity <span>•</span> Platform: {getPlatform()} <span>•</span> Grow a greener future
-          <span className="secure"><ShieldCheck size={13} /> সার্ভার-ভ্যালিডেটেড লেজার</span>
+          <span className="secure"><ShieldCheck size={13} /> Firestore Rules সুরক্ষিত লেজার</span>
         </footer>
       </main>
       <nav className="mobile-nav">
@@ -389,31 +380,30 @@ function PageHead({ tag, title, desc, action }: { tag: string; title: string; de
 }
 
 function Home({
-  user, summary, config, onCheck, go, onTurnstile, turnstileTick,
+  user, summary, config, onCheck, go,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
   config: AppConfig | null;
   onCheck: () => void;
   go: (p: Page) => void;
-  onTurnstile: (t: string | null) => void;
-  turnstileTick: number;
 }) {
   const coinParts = splitCoins(user.coinBalance);
   const checked = Boolean(summary?.checkedInToday);
+  const refPct = Math.min(100, Math.round((user.totalEarnedCents / REFERRAL_THRESHOLD_CENTS) * 100));
   return (
     <>
       <section className="hero">
         <div className="hero-copy">
           <div className="pill"><Sparkles size={13} /> আজকের সবুজ লক্ষ্য</div>
           <h2>প্রতিদিনের ছোট কাজেই<br /><em>বদলে যাবে পৃথিবী।</em></h2>
-          <p>কুইজ খেলুন, নতুন কিছু শিখুন, গাছ লাগান—আর অর্জন করুন সার্ভার-যাচাইকৃত GreenCity কয়েন।</p>
+          <p>কুইজ খেলুন, স্ক্র্যাচ কার্ড খুলুন, গাছ লাগান—আর অর্জন করুন Firestore-যাচাইকৃত GreenCity কয়েন।</p>
           <div className="hero-buttons">
             <button className="btn-white" onClick={() => go('trees')}>গাছ লাগান <ArrowUpRight size={16} /></button>
             <button className="btn-glass" onClick={() => go('missions')}>মিশন দেখুন</button>
           </div>
           <div className="hero-meta">
-            <span><span className="live-dot" /> সার্ভার লেজার সক্রিয়</span>
+            <span><span className="live-dot" /> Firebase Spark সক্রিয়</span>
             <span><Globe2 size={14} /> একটি সবুজ পৃথিবীর জন্য</span>
           </div>
         </div>
@@ -455,24 +445,20 @@ function Home({
         <button className="text-link" onClick={() => go('missions')}>সব দেখুন <ChevronRight size={16} /></button>
       </div>
       <section className="activity-grid">
-        <Activity icon={<CalendarCheck />} tint="mint" title="ডেইলি চেক-ইন" sub="বাংলাদেশ সময় দিনে ১ বার" reward={`${bn(config?.dailyCheckinCoin ?? 0.25)} কয়েন`} button={checked ? 'আজ সম্পন্ন' : 'চেক-ইন করুন'} done={checked} onClick={onCheck} />
-        <Activity icon={<CircleHelp />} tint="purple" title="দৈনিক কুইজ" sub="জ্ঞান বাড়ান, কয়েন জিতুন" reward={`${bn(config?.quizRewardCoin ?? 0.5)} / সঠিক উত্তর`} button="কুইজ খেলুন" onClick={() => go('quiz')} />
-        <Activity icon={<Gift />} tint="peach" title="লাকি স্ক্র্যাচ" sub="আজকের ভাগ্য পরীক্ষা করুন" reward="০.২৫–৫ কয়েন" button={summary?.scratchClaimedToday ? 'আজ সম্পন্ন' : 'স্ক্র্যাচ করুন'} done={summary?.scratchClaimedToday} onClick={() => go('scratch')} />
+        <Activity icon={<CalendarCheck />} tint="mint" title="ডেইলি চেক-ইন" sub="বাংলাদেশ সময় দিনে ১ বার" reward="০.২৫ কয়েন" button={checked ? 'আজ সম্পন্ন' : 'চেক-ইন করুন'} done={checked} onClick={onCheck} />
+        <Activity icon={<CircleHelp />} tint="purple" title="দৈনিক কুইজ" sub="জ্ঞান বাড়ান, কয়েন জিতুন" reward="০.৫০ / সঠিক উত্তর" button="কুইজ খেলুন" onClick={() => go('quiz')} />
+        <Activity icon={<Gift />} tint="peach" title="লাকি স্ক্র্যাচ" sub={summary?.scratchClaimedToday ? 'কাল আসুন' : 'অ্যাড শেষে স্ক্র্যাচ'} reward="০.২৫–৫ চক্র" button={summary?.scratchClaimedToday ? 'কাল আসুন' : 'স্ক্র্যাচ করুন'} done={summary?.scratchClaimedToday} onClick={() => go('scratch')} />
         <Activity icon={<TreePine />} tint="green" title="ট্রী প্ল্যান্টেশন" sub="ভার্চুয়ালি গাছ বড় করুন" reward="২× পর্যন্ত রিটার্ন" button="শুরু করুন" onClick={() => go('trees')} />
       </section>
-      {!checked && config?.turnstileConfigured && (
-        <div className="mt-12">
-          <TurnstileWidget onToken={onTurnstile} resetSignal={turnstileTick} />
-        </div>
-      )}
       <section className="lower-grid">
         <div className="panel impact-panel">
-          <div className="panel-head"><div><span className="eyebrow">YOUR GREEN IMPACT</span><h3>সবুজ অবদান</h3></div><span className="tag">বাস্তব রেকর্ড</span></div>
+          <div className="panel-head"><div><span className="eyebrow">YOUR GREEN IMPACT</span><h3>সবুজ অবদান ও রেফারেল লক্ষ্য</h3></div><span className="tag">কোড: {user.referralCode}</span></div>
           <div className="impact-content">
             <div className="impact-visual">🌱<span>{String(summary?.treeCount || 0).padStart(2, '0')}</span></div>
-            <div>
-              <strong>{bn(summary?.treeCount || 0)}টি গাছ</strong>
-              <p>আপনার ভার্চুয়াল বাগানে সংরক্ষিত আছে। প্রতিদিন চেক-ইন ও কুইজ থেকে কয়েন অর্জন করে গাছ লাগাতে পারবেন।</p>
+            <div style={{ flex: 1 }}>
+              <strong>{bn(user.totalEarnedBalance)} / ৫,০০০ কয়েন অর্জিত</strong>
+              <div className="progress progress-animated"><i style={{ width: `${refPct}%` }} /></div>
+              <p>বন্ধু ৫,০০০ কয়েন অর্জন করলে অ্যাডমিন অনুমোদনের পর রেফারকারী একবারই ৫০০ কয়েন বোনাস পাবেন।</p>
               <button className="text-link" onClick={() => go('trees')}>বাগান দেখুন <ChevronRight size={15} /></button>
             </div>
           </div>
@@ -480,6 +466,8 @@ function Home({
         <div className="panel quick-panel">
           <div className="panel-head"><div><span className="eyebrow">QUICK ACCESS</span><h3>দ্রুত প্রবেশ</h3></div></div>
           <div className="quick-links">
+            <button onClick={() => go('carbon')}><Calculator />কার্বন ক্যালকুলেটর<ChevronRight /></button>
+            <button onClick={() => go('ironmind')}><ShieldCheck />IronMind (শৃঙ্খলা ও নামাজ)<ChevronRight /></button>
             <button onClick={() => go('wallet')}><Wallet />ওয়ালেট<ChevronRight /></button>
             <button onClick={() => go('tv')}><Tv />লাইভ টিভি<ChevronRight /></button>
             <button onClick={() => go('leaderboard')}><Trophy />লিডারবোর্ড<ChevronRight /></button>
@@ -504,16 +492,7 @@ function Activity({ icon, tint, title, sub, reward, button, onClick, done }: { i
   );
 }
 
-function Quiz({
-  turnstileToken, onTurnstile, turnstileTick, onBumpTurnstile, notify, onRefreshMe,
-}: {
-  turnstileToken: string | null;
-  onTurnstile: (t: string | null) => void;
-  turnstileTick: number;
-  onBumpTurnstile: () => void;
-  notify: (s: string) => void;
-  onRefreshMe: () => Promise<void>;
-}) {
+function Quiz({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: string) => void; onRefreshMe: () => Promise<void> }) {
   const [question, setQuestion] = useState<QuizQuestion | null>(null);
   const [answeredToday, setAnsweredToday] = useState(0);
   const [dailyLimit, setDailyLimit] = useState(100);
@@ -524,7 +503,7 @@ function Quiz({
 
   const loadNext = useCallback(async () => {
     try {
-      const data = await apiRequest<{ question: QuizQuestion | null; answeredToday: number; dailyLimit: number; completed: boolean }>('/api/quiz/next');
+      const data = await getNextQuizQuestion(user.id);
       setQuestion(data.question);
       setAnsweredToday(data.answeredToday);
       setDailyLimit(data.dailyLimit);
@@ -534,7 +513,7 @@ function Quiz({
     } catch (e) {
       notify(e instanceof Error ? e.message : 'কুইজ লোড করা যায়নি');
     }
-  }, [notify]);
+  }, [notify, user.id]);
 
   useEffect(() => {
     void loadNext();
@@ -544,12 +523,8 @@ function Quiz({
     if (!question || answer === null) return;
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ isCorrect: boolean; correctIndex: number; explanation: string; reward: number }>('/api/quiz/answer', {
-        method: 'POST',
-        body: JSON.stringify({ questionId: question.id, selectedIndex: answer, turnstileToken }),
-      });
+      const res = await submitQuizAnswer(requireCurrentFbUser(), question.id, answer);
       setFeedback({ isCorrect: res.isCorrect, explanation: res.explanation, reward: res.reward });
-      onBumpTurnstile();
       notify(res.isCorrect ? `সঠিক উত্তর! +${bn(res.reward)} কয়েন অর্জিত` : 'উত্তরটি সঠিক নয়');
       await onRefreshMe();
     } catch (e) {
@@ -561,19 +536,19 @@ function Quiz({
 
   return (
     <>
-      <PageHead tag="DAILY KNOWLEDGE CHALLENGE" title="আজকের কুইজ" desc="প্রতিটি সঠিক উত্তর সার্ভার থেকে যাচাই করে ০.৫০ কয়েন প্রদান করা হয়।" />
+      <PageHead tag="DAILY KNOWLEDGE CHALLENGE" title="আজকের কুইজ" desc="প্রতিটি সঠিক উত্তরে ০.৫০ কয়েন Firestore লেজারে যুক্ত হয়।" />
       <div className="quiz-layout">
         <div className="panel quiz-panel">
           <div className="quiz-top">
             <span className="tag">প্রশ্ন {bn(answeredToday + (question ? 1 : 0))} / {bn(dailyLimit)}</span>
-            <span className="timer"><span className="live-dot" /> সার্ভার-ভ্যালিডেটেড</span>
+            <span className="timer"><span className="live-dot" /> Rules যাচাইকৃত</span>
           </div>
-          <div className="progress"><i style={{ width: `${Math.min(100, (answeredToday / Math.max(1, dailyLimit)) * 100)}%` }} /></div>
+          <div className="progress progress-animated"><i style={{ width: `${Math.min(100, (answeredToday / Math.max(1, dailyLimit)) * 100)}%` }} /></div>
           {completed || !question ? (
             <div className="empty-state">
               <div className="side-illustration">🎉</div>
               <h3>আজকের সকল প্রশ্ন সম্পন্ন!</h3>
-              <p className="muted">আগামীকাল নতুন কুইজ সেট যুক্ত হবে।</p>
+              <p className="muted">আগামীকাল নতুন কুইজ অথবা অ্যাডমিন প্যানেল থেকে আরও প্রশ্ন যুক্ত করুন।</p>
             </div>
           ) : (
             <>
@@ -596,12 +571,9 @@ function Quiz({
                   <button className="primary-btn full" onClick={() => void loadNext()}>পরবর্তী প্রশ্ন <ArrowUpRight size={16} /></button>
                 </div>
               ) : (
-                <>
-                  <div className="mt-12"><TurnstileWidget onToken={onTurnstile} resetSignal={turnstileTick} /></div>
-                  <button className="primary-btn full" disabled={answer === null || submitting} onClick={() => void submitAnswer()}>
-                    {submitting ? 'যাচাই চলছে...' : 'উত্তর জমা দিন'} <ArrowUpRight size={16} />
-                  </button>
-                </>
+                <button className="primary-btn full" disabled={answer === null || submitting} onClick={() => void submitAnswer()}>
+                  {submitting ? 'যাচাই চলছে...' : 'উত্তর জমা দিন'} <ArrowUpRight size={16} />
+                </button>
               )}
             </>
           )}
@@ -609,11 +581,10 @@ function Quiz({
         <div className="panel quiz-side">
           <div className="side-illustration">🧠</div>
           <h3>জ্ঞানই শক্তি!</h3>
-          <p>সঠিক উত্তর ক্লায়েন্টে পাঠানো হয় না — সম্পূর্ণ সার্ভার থেকে যাচাই করে কয়েন লেজারে যোগ করা হয়।</p>
+          <p>সঠিক উত্তর ও ব্যালেন্স একই ট্রানজ্যাকশনে Firestore Rules দ্বারা যাচাই করা হয়।</p>
           <div className="mini-stat"><span>আজকের সম্পন্ন</span><b>{bn(answeredToday)}টি</b></div>
           <div className="mini-stat"><span>দৈনিক সীমা</span><b>{bn(dailyLimit)}টি পর্যন্ত</b></div>
           <div className="mini-stat"><span>প্রতি সঠিক উত্তর</span><b className="green-text">০.৫০ কয়েন</b></div>
-          <div className="mini-stat"><span>অ্যাড স্লট</span><b>প্রতি ৫ প্রশ্নে</b></div>
         </div>
       </div>
     </>
@@ -621,30 +592,45 @@ function Quiz({
 }
 
 function Scratch({
-  summary, turnstileToken, onTurnstile, turnstileTick, onBumpTurnstile, notify, onRefreshMe,
+  user, summary, config, notify, onRefreshMe,
 }: {
+  user: UserProfile;
   summary: DashboardSummary | null;
-  turnstileToken: string | null;
-  onTurnstile: (t: string | null) => void;
-  turnstileTick: number;
-  onBumpTurnstile: () => void;
+  config: AppConfig | null;
   notify: (s: string) => void;
   onRefreshMe: () => Promise<void>;
 }) {
+  const [adOpen, setAdOpen] = useState(false);
+  const [adDone, setAdDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const claimed = Boolean(summary?.scratchClaimedToday);
   const reward = summary?.scratchRewardToday;
+  const currentIdx = user.scratchIndex % 10;
+
+  const startAd = () => {
+    if (claimed || busy) return;
+    setAdOpen(true);
+  };
+
+  const handleAdCancel = () => {
+    setAdOpen(false);
+    setAdDone(false);
+    notify('বিজ্ঞাপন মাঝে বন্ধ করায় কোনো কয়েন যোগ হয়নি।');
+  };
+
+  const handleAdComplete = async () => {
+    setAdOpen(false);
+    setAdDone(true);
+    notify('বিজ্ঞাপন সম্পন্ন হয়েছে! এখন স্ক্র্যাচ কার্ডে ট্যাপ করুন।');
+  };
 
   const claim = async () => {
-    if (claimed || busy) return;
+    if (claimed || busy || !adDone) return;
     setBusy(true);
     try {
-      const res = await apiRequest<{ reward: number }>('/api/scratch/claim', {
-        method: 'POST',
-        body: JSON.stringify({ turnstileToken }),
-      });
-      onBumpTurnstile();
-      notify(`অভিনন্দন! সার্ভার পুরস্কার +${bn(res.reward)} কয়েন`);
+      const res = await claimDailyScratch(requireCurrentFbUser(), true);
+      setAdDone(false);
+      notify(`অভিনন্দন! চক্র পুরস্কার +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
       await onRefreshMe();
     } catch (e) {
       notify(e instanceof Error ? e.message : 'স্ক্র্যাচ কার্ড দাবি ব্যর্থ');
@@ -655,267 +641,106 @@ function Scratch({
 
   return (
     <>
-      <PageHead tag="DAILY LUCKY REWARD" title="লাকি স্ক্র্যাচ কার্ড" desc="সার্ভার-সাইড ক্রিপ্টোগ্রাফিক র‍্যান্ডমনেস দিয়ে প্রতিদিন একবার ০.২৫–৫ কয়েন জিতুন।" />
+      <PageHead
+        tag="DAILY REWARD CYCLE • BANGLADESH TIME"
+        title="লাকি স্ক্র্যাচ কার্ড"
+        desc="দিনে ১ বার সুযোগ। বিজ্ঞাপন পুরো শেষ হলে স্ক্র্যাচ কার্ড খুলবে এবং নির্দিষ্ট চক্র অনুযায়ী কয়েন পাবেন।"
+      />
       <div className="scratch-wrap">
         <div className="scratch-card">
           <div className="scratch-spark">✦ ✧ ✦</div>
-          <span className="scratch-label">GREENCITY • DAILY REWARD</span>
-          <div className="scratch-gift">{claimed ? '🎉' : '🎁'}</div>
-          <strong>{claimed && reward !== null && reward !== undefined ? bn(reward) : '?'}</strong>
-          <small>{claimed ? 'আজকের অর্জিত পুরস্কার' : 'আপনার আজকের পুরস্কার'}</small>
-          <button onClick={() => void claim()} disabled={claimed || busy}>
-            {claimed ? 'আজকের জন্য সম্পন্ন' : busy ? 'খোলা হচ্ছে...' : 'স্ক্র্যাচ করতে ট্যাপ করুন'}
-          </button>
+          <span className="scratch-label">GREENCITY • CYCLE {bn(currentIdx + 1)}/১০</span>
+          <div className="scratch-gift">{claimed ? '🌙' : adDone ? '🎉' : '🎁'}</div>
+          <strong>
+            {claimed
+              ? (reward !== null && reward !== undefined ? bn(reward) : '✓')
+              : adDone
+                ? '?'
+                : '🔒'}
+          </strong>
+          <small>
+            {claimed
+              ? 'কাল আসুন'
+              : adDone
+                ? 'স্ক্র্যাচ আনলক হয়েছে!'
+                : 'আগে বিজ্ঞাপন শেষ করুন'}
+          </small>
+
+          {claimed ? (
+            <button type="button" disabled>কাল আসুন</button>
+          ) : adDone ? (
+            <button type="button" onClick={() => void claim()} disabled={busy}>
+              {busy ? 'খোলা হচ্ছে...' : 'স্ক্র্যাচ করে কয়েন নিন'}
+            </button>
+          ) : (
+            <button type="button" onClick={startAd}>
+              <Play size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              {config?.testAdsEnabled ? 'টেস্ট অ্যাড দেখে স্ক্র্যাচ করুন' : 'অ্যাড দেখে স্ক্র্যাচ করুন'}
+            </button>
+          )}
         </div>
+
         <div className="scratch-info">
-          <span className="eyebrow">HOW IT WORKS</span>
-          <h3>আপনার ভাগ্য পরীক্ষা করুন</h3>
-          <p>পুরস্কারের পরিমাণ সম্পূর্ণ সার্ভার থেকে নির্ধারিত হয় এবং একই দিনে দ্বিতীয়বার দাবি করা যায় না।</p>
-          <div className="rule"><CheckCircle2 /> দিনে ১ বার সুযোগ</div>
-          <div className="rule"><CheckCircle2 /> ০.২৫–৫ কয়েন পুরস্কার</div>
-          <div className="rule"><CheckCircle2 /> ইডেমপোটেন্ট লেজার এন্ট্রি</div>
-          {!claimed && <div className="mt-12"><TurnstileWidget onToken={onTurnstile} resetSignal={turnstileTick} /></div>}
-        </div>
-      </div>
-    </>
-  );
-}
+          <span className="eyebrow">REWARD CYCLE (REPEATS AFTER 10)</span>
+          <h3>{claimed ? 'আজ খেলা হয়ে গেছে — কাল আসুন' : '১০-ধাপের নির্দিষ্ট পুরস্কার চক্র'}</h3>
+          <p>
+            {claimed
+              ? 'বাংলাদেশ সময় অনুযায়ী আজকের স্ক্র্যাচ শেষ। আজ কোনো বিজ্ঞাপন দেখানো হবে না। আগামীকাল আবার আসুন।'
+              : 'বিজ্ঞাপনটি বাটনে ক্লিক করে শুরু হয় এবং পুরো শেষ না করলে কোনো কয়েন যোগ হয় না।'}
+          </p>
 
-function Trees({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: string) => void; onRefreshMe: () => Promise<void> }) {
-  const [species, setSpecies] = useState<TreeSpecies[]>([]);
-  const [myTrees, setMyTrees] = useState<TreeItem[]>([]);
-  const [showPlant, setShowPlant] = useState(false);
-  const [selectedSpecies, setSelectedSpecies] = useState('');
-  const [location, setLocation] = useState('ঢাকা, বাংলাদেশ');
-
-  const load = useCallback(async () => {
-    try {
-      const [spRes, trRes] = await Promise.all([
-        apiRequest<{ species: TreeSpecies[] }>('/api/trees/species'),
-        apiRequest<{ trees: TreeItem[] }>('/api/trees'),
-      ]);
-      setSpecies(spRes.species);
-      setMyTrees(trRes.trees);
-      if (spRes.species.length > 0) setSelectedSpecies((s) => s || spRes.species[0].id);
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'গাছের তথ্য লোড করা যায়নি');
-    }
-  }, [notify]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const plant = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiRequest('/api/trees/plant', {
-        method: 'POST',
-        body: JSON.stringify({ speciesId: selectedSpecies, location, countryCode: 'BD' }),
-      });
-      notify('নতুন গাছ সফলভাবে রোপণ করা হয়েছে!');
-      setShowPlant(false);
-      await load();
-      await onRefreshMe();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'রোপণ ব্যর্থ হয়েছে');
-    }
-  };
-
-  const water = async (id: string) => {
-    try {
-      const res = await apiRequest<{ growthPct: number; status: string }>(`/api/trees/${id}/water`, { method: 'POST' });
-      notify(res.status === 'mature' ? 'গাছটি পূর্ণ হয়েছে! এখন রিটার্ন সংগ্রহ করুন।' : `পানি দেওয়া হয়েছে (বৃদ্ধি: ${bn(res.growthPct)}%)`);
-      await load();
-      await onRefreshMe();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'পানি দেওয়া যায়নি');
-    }
-  };
-
-  const harvest = async (id: string) => {
-    try {
-      const res = await apiRequest<{ reward: number }>(`/api/trees/${id}/harvest`, { method: 'POST' });
-      notify(`রিটার্ন সংগৃহীত! +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
-      await load();
-      await onRefreshMe();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'রিটার্ন সংগ্রহ ব্যর্থ');
-    }
-  };
-
-  const [photoEditId, setPhotoEditId] = useState<string | null>(null);
-  const [photoDraft, setPhotoDraft] = useState('');
-
-  const handleSavePhotoUrl = async (treeId: string, e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await saveTreePhotoUrl(treeId, photoDraft.trim() || null);
-      notify(photoDraft.trim() ? 'গাছের ছবির URL D1 ডাটাবেসে সংরক্ষিত হয়েছে' : 'গাছের ছবি সরানো হয়েছে');
-      setPhotoEditId(null);
-      setPhotoDraft('');
-      await load();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'ছবির URL সংরক্ষণ ব্যর্থ');
-    }
-  };
-
-  return (
-    <>
-      <PageHead
-        tag="PLANT A BETTER TOMORROW"
-        title="আমার ভার্চুয়াল বন"
-        desc="কয়েন ব্যবহার করে বীজ বপন করুন, পানি দিন এবং পূর্ণ হলে রিটার্ন সংগ্রহ করুন।"
-        action={<button className="primary-btn" onClick={() => setShowPlant((v) => !v)}><Plus size={16} /> নতুন গাছ</button>}
-      />
-
-      {showPlant && (
-        <div className="panel plant-drawer">
-          <h3>নতুন গাছ রোপণ (ব্যালেন্স: {bn(user.coinBalance)} কয়েন)</h3>
-          <form onSubmit={plant} className="gc-form plant-form">
-            <label>
-              <span>গাছের প্রজাতি</span>
-              <select value={selectedSpecies} onChange={(e) => setSelectedSpecies(e.target.value)}>
-                {species.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.emoji} {s.name} — খরচ: {bn(s.plantCost)} কয়েন (রিটার্ন: {bn(s.harvestReward)})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>অবস্থান</span>
-              <input value={location} onChange={(e) => setLocation(e.target.value)} required maxLength={60} />
-            </label>
-            <button type="submit" className="primary-btn">রোপণ করুন</button>
-          </form>
-        </div>
-      )}
-
-      <div className="tree-hero">
-        <div>
-          <span className="pill light"><Globe2 size={13} /> WORLD TREE MAP</span>
-          <h2>পৃথিবীকে আরও সবুজ<br />করে তুলুন।</h2>
-          <p>আপনার প্রতিটি গাছের রোপণ, বৃদ্ধি ও রিটার্ন সার্ভার লেজারে রেকর্ড থাকে।</p>
-          <button className="btn-white" onClick={() => setShowPlant(true)}>বীজ বপন করুন <MapPin size={16} /></button>
-        </div>
-        <div className="map-art">
-          <div className="map-grid" />
-          <div className="map-pin pin-a">🌳</div>
-          <div className="map-pin pin-b">🌱</div>
-          <div className="map-pin pin-c">🌲</div>
-          <div className="map-label">YOUR GREEN PLANET</div>
-        </div>
-      </div>
-
-      <div className="section-title">
-        <div><span className="eyebrow">GROWING WITH YOU</span><h3>আপনার গাছসমূহ</h3></div>
-        <span className="tag">{bn(myTrees.length)}টি গাছ</span>
-      </div>
-
-      {myTrees.length === 0 ? (
-        <div className="panel empty-state">
-          <div className="side-illustration">🌱</div>
-          <h3>এখনো কোনো গাছ লাগাননি</h3>
-          <p className="muted">ডেইলি চেক-ইন ও কুইজ থেকে কয়েন অর্জন করে প্রথম গাছটি রোপণ করুন।</p>
-        </div>
-      ) : (
-        <div className="tree-grid">
-          {myTrees.map((t) => {
-            const mediaUrl = t.photoUrl && t.photoUrl.startsWith('https://') ? t.photoUrl : null;
-            return (
-              <div className="tree-card" key={t.id}>
-                <div className="tree-emoji">
-                  {mediaUrl ? <img src={mediaUrl} alt={t.name} className="tree-photo" /> : t.emoji}
-                </div>
-                <div className="tree-card-body">
-                  <span className="tag">{t.status === 'harvested' ? 'সংগৃহীত' : t.status === 'mature' ? 'পূর্ণ' : 'বেড়ে উঠছে'}</span>
-                  <h4>{t.name}</h4>
-                  <p><MapPin size={13} />{t.location}</p>
-                  <div className="progress"><i style={{ width: `${t.growthPct}%` }} /></div>
-                  <div className="tree-progress"><span>বৃদ্ধি</span><b>{bn(t.growthPct)}%</b></div>
-                  <div className="tree-actions">
-                    {t.status === 'growing' && (
-                      <button onClick={() => void water(t.id)}><Droplets size={15} /> পানি দিন</button>
-                    )}
-                    {t.status === 'mature' && (
-                      <button onClick={() => void harvest(t.id)}><Coins size={15} /> রিটার্ন ({bn(t.harvestReward)})</button>
-                    )}
-                    <button
-                      type="button"
-                      className="upload-chip"
-                      onClick={() => {
-                        if (photoEditId === t.id) {
-                          setPhotoEditId(null);
-                          setPhotoDraft('');
-                        } else {
-                          setPhotoEditId(t.id);
-                          setPhotoDraft(t.photoUrl || '');
-                        }
-                      }}
-                    >
-                      <Link2 size={13} /> ছবির URL
-                    </button>
-                  </div>
-                  {photoEditId === t.id && (
-                    <form onSubmit={(e) => void handleSavePhotoUrl(t.id, e)} className="gc-form" style={{ marginTop: 10 }}>
-                      <input
-                        type="url"
-                        placeholder="https://example.com/tree.jpg"
-                        value={photoDraft}
-                        onChange={(e) => setPhotoDraft(e.target.value)}
-                      />
-                      <button type="submit" className="table-btn ok">সেভ করুন</button>
-                    </form>
-                  )}
-                </div>
+          <div className="scratch-cycle-grid">
+            {SCRATCH_CYCLE_CENTS.map((cents, i) => (
+              <div
+                key={i}
+                className={`cycle-pill ${i === currentIdx && !claimed ? 'current' : i < currentIdx ? 'done' : ''}`}
+              >
+                <small>{bn(i + 1)}</small>
+                <b>{bn(cents / 100)}</b>
               </div>
-            );
-          })}
+            ))}
+          </div>
+
+          <div className="rule"><CheckCircle2 /> দিনে ১ বার (request.time UTC+6)</div>
+          <div className="rule"><CheckCircle2 /> Firestore Rules চক্রের মান যাচাই করে</div>
+          <div className="rule"><CheckCircle2 /> {config?.testAdsEnabled ? 'বর্তমানে টেস্ট অ্যাড মোড চালু আছে' : 'রিয়েল রিওয়ার্ড মোড চালু'}</div>
         </div>
-      )}
+      </div>
+
+      <TestAdModal
+        open={adOpen}
+        durationSec={5}
+        isTestMode={config?.testAdsEnabled !== false}
+        onComplete={() => void handleAdComplete()}
+        onCancel={handleAdCancel}
+      />
     </>
   );
 }
 
-function WalletPage({
-  user, turnstileToken, onTurnstile, turnstileTick, onBumpTurnstile, notify, onRefreshMe,
-}: {
-  user: UserProfile;
-  turnstileToken: string | null;
-  onTurnstile: (t: string | null) => void;
-  turnstileTick: number;
-  onBumpTurnstile: () => void;
-  notify: (s: string) => void;
-  onRefreshMe: () => Promise<void>;
-}) {
+function WalletPage({ user, notify, onRefreshMe }: { user: UserProfile; notify: (s: string) => void; onRefreshMe: () => Promise<void> }) {
   const [wallet, setWallet] = useState<WalletData | null>(null);
   const [orgs, setOrgs] = useState<DonationOrg[]>([]);
   const [activeForm, setActiveForm] = useState<'none' | 'recharge' | 'donate'>('none');
 
-  // Recharge state
   const [operator, setOperator] = useState('Grameenphone');
   const [mobile, setMobile] = useState('');
   const [rechargeAmt, setRechargeAmt] = useState('20');
 
-  // Donation state
   const [orgId, setOrgId] = useState('');
   const [donateSource, setDonateSource] = useState<'coin' | 'bdt'>('coin');
   const [donateAmt, setDonateAmt] = useState('1');
 
   const load = useCallback(async () => {
     try {
-      const [w, o] = await Promise.all([
-        apiRequest<WalletData>('/api/wallet'),
-        apiRequest<{ orgs: DonationOrg[] }>('/api/donations/orgs'),
-      ]);
+      const [w, o] = await Promise.all([loadWalletData(user.id), loadDonationOrgs()]);
       setWallet(w);
-      setOrgs(o.orgs);
-      if (o.orgs.length > 0) setOrgId((prev) => prev || o.orgs[0].id);
+      setOrgs(o);
+      if (o.length > 0) setOrgId((prev) => prev || o[0].id);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'ওয়ালেট লোড ব্যর্থ');
     }
-  }, [notify]);
+  }, [notify, user.id]);
 
   useEffect(() => {
     void load();
@@ -924,11 +749,11 @@ function WalletPage({
   const submitRecharge = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await apiRequest('/api/wallet/recharge', {
-        method: 'POST',
-        body: JSON.stringify({ operator, mobileNumber: mobile, amountBdt: Number(rechargeAmt), turnstileToken }),
+      await requestRecharge(requireCurrentFbUser(), {
+        operator,
+        mobileNumber: mobile,
+        amountBdt: Number(rechargeAmt),
       });
-      onBumpTurnstile();
       notify('মোবাইল রিচার্জ রিকোয়েস্ট জমা হয়েছে (অ্যাডমিন অনুমোদনের অপেক্ষায়)');
       setActiveForm('none');
       setMobile('');
@@ -939,14 +764,14 @@ function WalletPage({
     }
   };
 
-  const submitDonation = async (e: FormEvent) => {
+  const submitDonationForm = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const res = await apiRequest<{ receiptCode: string }>('/api/wallet/donate', {
-        method: 'POST',
-        body: JSON.stringify({ orgId, source: donateSource, amount: Number(donateAmt), turnstileToken }),
+      const res = await submitDonation(requireCurrentFbUser(), {
+        orgId,
+        source: donateSource,
+        amount: Number(donateAmt),
       });
-      onBumpTurnstile();
       notify(`ডোনেশন সফল! রসিদ: ${res.receiptCode}`);
       setActiveForm('none');
       await load();
@@ -958,21 +783,21 @@ function WalletPage({
 
   return (
     <>
-      <PageHead tag="YOUR REWARD CENTER" title="আমার ওয়ালেট" desc="সার্ভার-ভিত্তিক কয়েন লেজার, মাসিক রূপান্তর, রিচার্জ এবং ডোনেশন হিসাব।" />
+      <PageHead tag="YOUR REWARD CENTER" title="আমার ওয়ালেট" desc="Firestore অপরিবর্তনীয় কয়েন লেজার, মাসিক ৬০% আয় ভাগ, রিচার্জ এবং ডোনেশন।" />
       <div className="wallet-grid">
         <div className="wallet-main">
           <span>মোট কয়েন ব্যালেন্স</span>
           <div className="wallet-balance"><Coins size={27} /> {bn(user.coinBalance)}</div>
-          <p>রূপান্তর হার: {bn(wallet?.coinsPerBdt || 100)} কয়েন = ৳১ (অ্যাডমিন সেটেলমেন্ট অনুযায়ী)</p>
+          <p>রূপান্তর হার: {bn(wallet?.coinsPerBdt || 100)} কয়েন = ৳১ (মাসিক ৬০% আয় ভাগের হিসাব অ্যাডমিন অনুমোদন করেন)</p>
           <div className="wallet-bottom">
-            <span><i /> মাসিক সেটেলমেন্ট: {wallet?.settlements.length ? 'সর্বশেষ সম্পন্ন' : 'অপেক্ষমাণ'}</span>
+            <span><i /> মোট অর্জিত কয়েন: {bn(user.totalEarnedBalance)}</span>
             <span>{wallet?.currentMonth || ''}</span>
           </div>
         </div>
         <div className="cash-card">
           <div className="stat-top"><span>টাকা ব্যালেন্স (BDT)</span><span className="stat-icon mint"><Wallet /></span></div>
           <strong>৳ {bn(user.bdtBalance)}</strong>
-          <p>মাসিক সেটেলমেন্টের পর উত্তোলনযোগ্য</p>
+          <p>মাসিক ৬০% আয় ভাগের পর উত্তোলনযোগ্য</p>
           <button className="primary-btn full" onClick={() => setActiveForm('recharge')}>রিচার্জ করুন <ArrowUpRight size={15} /></button>
         </div>
       </div>
@@ -993,8 +818,8 @@ function WalletPage({
         </div>
         <div className="use-card">
           <div className="activity-icon green"><TreePine /></div>
-          <h4>মাসিক সেটেলমেন্ট</h4>
-          <p>{bn(wallet?.settlements.length || 0)}টি সম্পন্ন সেটেলমেন্ট রেকর্ড</p>
+          <h4>মাসিক ৬০% আয় ভাগ</h4>
+          <p>অ্যাডমিন অনুমোদনের পর আপনার BDT ব্যালেন্সে যোগ হবে</p>
           <button onClick={() => void load()}>হিসাব রিফ্রেশ <ChevronRight /></button>
         </div>
       </div>
@@ -1021,11 +846,10 @@ function WalletPage({
                 <span>পরিমাণ (৳)</span>
                 <input type="number" min={wallet?.minRechargeBdt || 20} max={5000} value={rechargeAmt} onChange={(e) => setRechargeAmt(e.target.value)} required />
               </label>
-              <TurnstileWidget onToken={onTurnstile} resetSignal={turnstileTick} />
               <button className="primary-btn" type="submit">রিকোয়েস্ট জমা দিন</button>
             </form>
           ) : (
-            <form onSubmit={submitDonation} className="gc-form mt-12">
+            <form onSubmit={submitDonationForm} className="gc-form mt-12">
               <label>
                 <span>সংস্থা নির্বাচন করুন</span>
                 <select value={orgId} onChange={(e) => setOrgId(e.target.value)}>
@@ -1043,7 +867,6 @@ function WalletPage({
                 <span>পরিমাণ</span>
                 <input type="number" min={1} step="0.5" value={donateAmt} onChange={(e) => setDonateAmt(e.target.value)} required />
               </label>
-              <TurnstileWidget onToken={onTurnstile} resetSignal={turnstileTick} />
               <button className="primary-btn" type="submit">ডোনেশন নিশ্চিত করুন</button>
             </form>
           )}
@@ -1058,7 +881,10 @@ function WalletPage({
           wallet.ledger.map((x) => (
             <div className="history-row" key={x.id}>
               <div className="history-icon"><Leaf /></div>
-              <div><b>{x.note}</b><small>{new Date(x.createdAt).toLocaleString('bn-BD')} • ব্যালেন্স: {bn(x.balanceAfter)}</small></div>
+              <div>
+                <b>{x.note} {x.isTest && <span className="status-pill pending">TEST</span>}</b>
+                <small>{new Date(x.createdAt).toLocaleString('bn-BD')} • ব্যালেন্স: {bn(x.balanceAfter)}</small>
+              </div>
               <strong className={x.amount >= 0 ? 'green-text' : 'red-text'}>{x.amount >= 0 ? '+' : ''}{bn(x.amount)}</strong>
             </div>
           ))
@@ -1085,7 +911,7 @@ function WalletPage({
 function TV({ tab, setTab }: { tab: string; setTab: (s: string) => void }) {
   const [channels, setChannels] = useState<TvChannel[]>([]);
   useEffect(() => {
-    apiRequest<{ channels: TvChannel[] }>('/api/tv/channels').then((d) => setChannels(d.channels)).catch(() => {});
+    void loadTvChannels().then(setChannels);
   }, []);
   const filtered = channels.filter((x) => tab === 'সব' || x.category === tab);
   return (
@@ -1113,15 +939,14 @@ function TV({ tab, setTab }: { tab: string; setTab: (s: string) => void }) {
         ))}
       </div>
       <div className="channel-grid">
-        {filtered.map((x) => (
-          <div className="channel-card" key={x.id}>
-            <div>{x.emoji}<Play size={16} /></div>
-            <b>{x.title}</b>
-            <small>{x.category}</small>
+        {filtered.map((ch) => (
+          <div className="channel-card" key={ch.id}>
+            <div><span>{ch.emoji}</span><Play /></div>
+            <b>{ch.title}</b>
+            <small>{ch.category}{ch.isLive ? ' • LIVE' : ''}</small>
           </div>
         ))}
       </div>
-      <p className="ad-note">ব্যানার বিজ্ঞাপনের স্থান — অ্যাড-নেটওয়ার্ক অনুমোদনের পর সক্রিয় হবে</p>
     </>
   );
 }
@@ -1129,72 +954,48 @@ function TV({ tab, setTab }: { tab: string; setTab: (s: string) => void }) {
 function Leaderboard({ currentUserId }: { currentUserId: string }) {
   const [leaders, setLeaders] = useState<LeaderEntry[]>([]);
   useEffect(() => {
-    apiRequest<{ leaders: LeaderEntry[] }>('/api/leaderboard').then((d) => setLeaders(d.leaders)).catch(() => {});
+    void loadLeaderboard().then(setLeaders).catch(() => {});
   }, []);
-  const top3 = leaders.slice(0, 3);
+  const top = leaders.slice(0, 3);
   return (
     <>
-      <PageHead tag="COMMUNITY CHALLENGE" title="লাইভ লিডারবোর্ড" desc="সার্ভার লেজারে নিবন্ধিত প্রকৃত সদস্যদের র‍্যাঙ্কিং।" />
+      <PageHead tag="COMMUNITY RANKING" title="লিডারবোর্ড" desc="সর্বাধিক কয়েন অর্জনকারী সবুজ যোদ্ধাদের তালিকা (ইমেইল গোপন রাখা হয়)।" />
       <div className="leader-hero">
-        <Trophy size={36} />
-        <h2>সবুজের পথে এগিয়ে</h2>
-        <p>আপনার ভালো কাজ অন্যদেরও অনুপ্রাণিত করুক।</p>
-        {top3.length > 0 && (
+        <Trophy size={34} />
+        <h2>সেরা পরিবেশ যোদ্ধা</h2>
+        <p>প্রতিদিন কুইজ, চেক-ইন ও গাছ লাগিয়ে তালিকার শীর্ষে উঠুন।</p>
+        {top.length > 0 && (
           <div className="podium">
-            {top3[1] && <div><span>🥈</span><b>{top3[1].name}</b><small>{bn(top3[1].coinBalance)} কয়েন</small></div>}
-            {top3[0] && <div className="first"><span>🏆</span><b>{top3[0].name}</b><small>{bn(top3[0].coinBalance)} কয়েন</small></div>}
-            {top3[2] && <div><span>🥉</span><b>{top3[2].name}</b><small>{bn(top3[2].coinBalance)} কয়েন</small></div>}
+            {top[1] && (
+              <div className="podium-card second">
+                <span className="podium-medal">🥈</span>
+                <b>{top[1].name}</b>
+                <small>{bn(top[1].coinBalance)} কয়েন</small>
+              </div>
+            )}
+            {top[0] && (
+              <div className="podium-card first">
+                <span className="podium-medal">🥇</span>
+                <b>{top[0].name}</b>
+                <small>{bn(top[0].coinBalance)} কয়েন</small>
+              </div>
+            )}
+            {top[2] && (
+              <div className="podium-card third">
+                <span className="podium-medal">🥉</span>
+                <b>{top[2].name}</b>
+                <small>{bn(top[2].coinBalance)} কয়েন</small>
+              </div>
+            )}
           </div>
         )}
       </div>
       <div className="panel rank-list">
-        {leaders.length === 0 ? (
-          <p className="muted">এখনো কোনো র‍্যাঙ্কিং রেকর্ড তৈরি হয়নি।</p>
-        ) : (
-          leaders.map((r) => (
-            <div className="rank-row" key={r.id}>
-              <span>{String(r.rank).padStart(2, '0')}</span>
-              <div className="avatar">{r.name[0]}</div>
-              <b>{r.id === currentUserId ? `আপনি — ${r.name}` : r.name}</b>
-              <strong>{bn(r.coinBalance)} <small>কয়েন</small></strong>
-            </div>
-          ))
-        )}
-      </div>
-    </>
-  );
-}
-
-function Missions({ user, summary }: { user: UserProfile; summary: DashboardSummary | null }) {
-  const streak = Math.min(7, user.checkinStreak);
-  const trees = summary?.treeCount || 0;
-  const quiz = user.quizCorrectTotal;
-  const badges = [
-    { icon: '🌱', title: 'প্রথম গাছ', desc: 'প্রথম গাছ লাগান', unlocked: trees >= 1 },
-    { icon: '🧠', title: 'জ্ঞানী', desc: '১০০টি সঠিক উত্তর', unlocked: quiz >= 100 },
-    { icon: '🔥', title: 'ধারাবাহিক', desc: '৭ দিন চেক-ইন', unlocked: user.checkinStreak >= 7 },
-    { icon: '🌍', title: 'ইকো হিরো', desc: '১০টি গাছ বড় করুন', unlocked: trees >= 10 },
-  ];
-  return (
-    <>
-      <PageHead tag="YOUR GREEN JOURNEY" title="মিশন ও ব্যাজ" desc="সার্ভার থেকে গণনাকৃত আপনার প্রকৃত অগ্রগতি।" />
-      <div className="mission-highlight">
-        <div>
-          <span className="eyebrow">WEEKLY CHALLENGE</span>
-          <h2>৭ দিন টানা চেক-ইন</h2>
-          <p>আপনার ধারাবাহিকতা গড়ে তুলুন।</p>
-          <div className="progress"><i style={{ width: `${Math.round((streak / 7) * 100)}%` }} /></div>
-          <small>{bn(streak)} / ৭ দিন সম্পন্ন</small>
-        </div>
-        <div className="mission-medal">🏅</div>
-      </div>
-      <div className="section-title"><div><span className="eyebrow">ACHIEVEMENTS</span><h3>আপনার ব্যাজ</h3></div></div>
-      <div className="badge-grid">
-        {badges.map((b) => (
-          <div className={`badge-card ${b.unlocked ? '' : 'locked'}`} key={b.title}>
-            <span>{b.unlocked ? b.icon : '🔒'}</span>
-            <b>{b.title}</b>
-            <small>{b.desc}</small>
+        {leaders.map((l) => (
+          <div className="rank-row" key={l.id} style={l.id === currentUserId ? { background: '#effaf2', borderRadius: 10, paddingInline: 8 } : undefined}>
+            <span>#{bn(l.rank)}</span>
+            <b>{l.name}{l.id === currentUserId ? ' (আপনি)' : ''}</b>
+            <strong>{bn(l.coinBalance)} <small>কয়েন</small></strong>
           </div>
         ))}
       </div>
@@ -1202,48 +1003,112 @@ function Missions({ user, summary }: { user: UserProfile; summary: DashboardSumm
   );
 }
 
+function ReferralBox({ user, notify }: { user: UserProfile; notify: (s: string) => void }) {
+  const [refs, setRefs] = useState<ReferralRecord[]>([]);
+  useEffect(() => {
+    void loadMyReferrals(user.id).then(setRefs);
+  }, [user.id]);
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(user.referralCode);
+      notify('রেফারেল কোড কপি হয়েছে!');
+    } catch {
+      notify(`আপনার কোড: ${user.referralCode}`);
+    }
+  };
+
+  return (
+    <div className="panel referral-card">
+      <div className="panel-head">
+        <div>
+          <span className="eyebrow">INVITE &amp; EARN • +500 COINS</span>
+          <h3><UserPlus size={17} style={{ verticalAlign: 'middle', marginRight: 6 }} /> বন্ধুদের আমন্ত্রণ জানান</h3>
+        </div>
+        <button type="button" className="table-btn ok" onClick={() => void copyCode()}>
+          <Copy size={13} /> {user.referralCode}
+        </button>
+      </div>
+      <p className="muted" style={{ marginTop: 8 }}>
+        নতুন বন্ধু সাইন-আপ করার সময় আপনার কোড <b>{user.referralCode}</b> দিলে এবং মোট <b>৫,০০০ কয়েন</b> অর্জন করলে অ্যাডমিন অনুমোদনের পর আপনি একবারই <b>৫০০ কয়েন</b> বোনাস পাবেন।
+      </p>
+      {refs.length > 0 && (
+        <div className="admin-list" style={{ marginTop: 10 }}>
+          {refs.map((r) => (
+            <div className="admin-list-row" key={r.id}>
+              <div><b>{r.friendName}</b><small>কোড: {r.codeUsed}</small></div>
+              <span className={`status-pill ${r.status === 'approved' ? 'paid' : r.status === 'rejected' ? 'rejected' : 'pending'}`}>
+                {r.status === 'approved' ? 'অনুমোদিত (+৫০০)' : r.status === 'rejected' ? 'বাতিল' : 'চলমান'}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Missions({ user, summary, notify }: { user: UserProfile; summary: DashboardSummary | null; notify: (s: string) => void }) {
+  const doneCount = (summary?.checkedInToday ? 1 : 0) + (summary?.scratchClaimedToday ? 1 : 0) + (summary?.quizAnsweredToday ? 1 : 0);
+  const pct = Math.min(100, Math.round((doneCount / 3) * 100));
+  return (
+    <>
+      <PageHead tag="DAILY CHALLENGES" title="মিশন ও ব্যাজ" desc="দৈনিক লক্ষ্য পূরণ করুন এবং রেফারেল বোনাস সংগ্রহ করুন।" />
+      <div className="mission-highlight">
+        <div style={{ flex: 1 }}>
+          <span className="pill light">আজকের অগ্রগতি</span>
+          <h2>{bn(doneCount)} / ৩টি দৈনিক মিশন সম্পন্ন</h2>
+          <div className="progress progress-animated"><i style={{ width: `${pct}%` }} /></div>
+          <small>চেক-ইন, স্ক্র্যাচ এবং কুইজ সম্পন্ন করুন।</small>
+        </div>
+        <div className="mission-medal">🏅</div>
+      </div>
+
+      <div style={{ marginTop: 16 }}>
+        <ReferralBox user={user} notify={notify} />
+      </div>
+
+      <div className="section-title"><div><span className="eyebrow">ACHIEVEMENTS</span><h3>ব্যাজসমূহ</h3></div></div>
+      <div className="badge-grid">
+        <div className={`badge-card ${summary?.checkedInToday ? '' : 'locked'}`}><span>📅</span><b>নিয়মিত সদস্য</b><small>ডেইলি চেক-ইন সম্পন্ন</small></div>
+        <div className={`badge-card ${summary?.scratchClaimedToday ? '' : 'locked'}`}><span>🎁</span><b>ভাগ্যবান</b><small>স্ক্র্যাচ কার্ড সম্পন্ন</small></div>
+        <div className={`badge-card ${user.quizCorrectTotal >= 1 ? '' : 'locked'}`}><span>🧠</span><b>সবুজ জ্ঞানী</b><small>সঠিক কুইজ উত্তর</small></div>
+        <div className={`badge-card ${(summary?.treeCount || 0) >= 1 ? '' : 'locked'}`}><span>🌳</span><b>বৃক্ষপ্রেমী</b><small>প্রথম গাছ রোপণ</small></div>
+      </div>
+    </>
+  );
+}
+
 function Profile({
-  user, summary, config, onLogout, notify,
+  user, summary, onLogout, notify,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
-  config: AppConfig | null;
   onLogout: () => void;
   notify: (s: string) => void;
 }) {
   return (
     <>
-      <PageHead tag="YOUR ACCOUNT" title="আমার প্রোফাইল" desc="আপনার ব্যক্তিগত তথ্য, সংযুক্ত নিরাপত্তা ও অ্যাকাউন্ট সেটিংস।" />
+      <PageHead tag="ACCOUNT &amp; REFERRAL" title="আমার প্রোফাইল" desc="অ্যাকাউন্ট তথ্য, রেফারেল কোড ও লগআউট।" />
       <div className="profile-layout">
         <div className="panel profile-card">
-          <div className="profile-avatar">{(user.name || 'G')[0]}</div>
+          <div className="profile-avatar">{(user.name || 'G').charAt(0)}</div>
           <h2>{user.name}</h2>
           <p>{user.email}</p>
-          <span className="tag">{user.role === 'admin' ? 'ADMIN MEMBER' : 'GREEN MEMBER'}</span>
+          <span className="tag">{user.role === 'admin' ? 'Admin' : 'Green Member'} • {user.emailVerified ? 'Verified' : 'Unverified'}</span>
           <div className="profile-stats">
-            <div><b>{bn(user.coinBalance)}</b><small>মোট কয়েন</small></div>
+            <div><b>{bn(user.coinBalance)}</b><small>কয়েন</small></div>
+            <div><b>৳{bn(user.bdtBalance)}</b><small>টাকা</small></div>
             <div><b>{bn(summary?.treeCount || 0)}</b><small>গাছ</small></div>
-            <div><b>#{bn(summary?.rank || 1)}</b><small>র‍্যাঙ্ক</small></div>
           </div>
         </div>
-        <div className="panel profile-settings">
-          <h3>অ্যাকাউন্ট ও নিরাপত্তা</h3>
-          <button onClick={() => notify(`ইমেইল ভেরিফিকেশন: ${user.emailVerified ? 'ভেরিফাইড' : 'ভেরিফাই বাকি'}`)}>
-            ইমেইল ভেরিফিকেশন <span className="tag">{user.emailVerified ? 'ভেরিফাইড' : 'বাকি'}</span>
-          </button>
-          <button onClick={() => notify(`সাইন-ইন মাধ্যম: ${user.authProvider === 'google.com' ? 'Google (Firebase)' : 'Email / Password (Firebase)'}`)}>
-            সাইন-ইন মাধ্যম <span className="tag">{user.authProvider === 'google.com' ? 'Google' : 'Email/Password'}</span>
-          </button>
-          <button onClick={() => notify(`সার্ভার রানটাইম: ${config?.runtime || 'unknown'}`)}>
-            ব্যাকএন্ড রানটাইম <span className="tag">{config?.runtime || '...'}</span>
-          </button>
-          <button onClick={() => notify(`Turnstile: ${config?.turnstileConfigured ? 'সক্রিয়' : 'কনফিগার প্রয়োজন'}`)}>
-            Turnstile ও ফ্রড সুরক্ষা <span className="tag">{config?.turnstileConfigured ? 'সক্রিয়' : 'রেট লিমিট'}</span>
-          </button>
-          <button onClick={() => notify(`সঠিক কুইজ উত্তর: ${bn(user.quizCorrectTotal)}`)}>
-            মোট সঠিক কুইজ উত্তর <span className="tag">{bn(user.quizCorrectTotal)}</span>
-          </button>
-          <button className="logout" onClick={onLogout}><LogOut /> লগআউট</button>
+        <div style={{ display: 'grid', gap: 14 }}>
+          <ReferralBox user={user} notify={notify} />
+          <div className="panel profile-settings">
+            <h3>অ্যাকাউন্ট</h3>
+            <button onClick={() => notify(`রেফারেল কোড: ${user.referralCode}`)}><UserPlus size={16} /> রেফারেল কোড: {user.referralCode}<ChevronRight /></button>
+            <button className="logout" onClick={onLogout}><LogOut size={16} /> লগআউট করুন<ChevronRight /></button>
+          </div>
         </div>
       </div>
     </>
