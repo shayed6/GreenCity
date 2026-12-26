@@ -1,0 +1,1107 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything unless explicitly allowed below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===== HELPER PRIMITIVES =====
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'shayedafride@gmail.com';
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+    function isSafeHttpsUrl(val) {
+      return val == null || (
+        val is string &&
+        val.size() >= 8 &&
+        val.size() <= 500 &&
+        val.matches('^https://.+')
+      );
+    }
+
+    // Bangladesh Time (UTC+6 = 21,600,000 ms) integer day index derived ONLY from server request.time
+    function bdDayNow() {
+      return math.floor((request.time.toMillis() + 21600000) / 86400000);
+    }
+
+    // Fixed scratch reward cycle in integer minor units (1 coin = 100 units):
+    // 0.25, 0.5, 0.25, 1, 0.5, 2, 0.25, 1, 0.5, 5 -> repeats
+    function scratchRewardForIndex(idx) {
+      return [25, 50, 25, 100, 50, 200, 25, 100, 50, 500][idx % 10];
+    }
+
+    function appSettings() {
+      return get(/databases/$(database)/documents/app_config/settings).data;
+    }
+
+    function maxTreeBonusPerTree() {
+      return exists(/databases/$(database)/documents/app_config/settings)
+        ? appSettings().treeMaxBonusPerTreeCents
+        : 1000;
+    }
+
+    // Check that user doc is NOT banned before earning/spending coins
+    function userNotBanned(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data.get('isBanned', false) == false;
+    }
+
+    // Valid Rules v2 helper to check a dynamically named ledger doc exists after this transaction
+    function ledgerExistsAfter(uid, entryId) {
+      return existsAfter(/databases/$(database)/documents/users/$(uid)/ledger/$(entryId));
+    }
+
+    function bdtDecreasedBy(uid, amountPaisa) {
+      let beforeBdt = get(/databases/$(database)/documents/users/$(uid)).data.bdtPaisa;
+      let afterBdt = getAfter(/databases/$(database)/documents/users/$(uid)).data.bdtPaisa;
+      return afterBdt == beforeBdt - amountPaisa;
+    }
+
+    // ===== VALIDATION BLUEPRINTS =====
+    function isValidUserCreate(uid, d) {
+      return d.keys().hasAll([
+          'uid', 'email', 'name', 'referralCode', 'coinCents', 'totalEarnedCents',
+          'bdtPaisa', 'checkinStreak', 'lastCheckinDay', 'lastCheckinDate',
+          'scratchIndex', 'lastScratchDay', 'lastScratchDate', 'quizCorrectTotal',
+          'lastLedgerId', 'lastLedgerDeltaCents', 'isBanned', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'email', 'name', 'avatarUrl', 'referralCode', 'referredByUid',
+          'coinCents', 'totalEarnedCents', 'bdtPaisa', 'checkinStreak',
+          'lastCheckinDay', 'lastCheckinDate', 'scratchIndex', 'lastScratchDay',
+          'lastScratchDate', 'quizCorrectTotal', 'lastLedgerId', 'lastLedgerDeltaCents',
+          'isBanned', 'createdAt', 'updatedAt'
+        ])
+        && d.uid == uid
+        && d.email is string && d.email.size() <= 160 && d.email == request.auth.token.email
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
+        && (!('avatarUrl' in d) || isSafeHttpsUrl(d.avatarUrl))
+        && d.referralCode is string && d.referralCode.matches('^[A-Z0-9]{6,16}$')
+        && (!('referredByUid' in d) || d.referredByUid == null || (isValidId(d.referredByUid) && d.referredByUid != uid))
+        && d.coinCents is int && d.coinCents == 0
+        && d.totalEarnedCents is int && d.totalEarnedCents == 0
+        && d.bdtPaisa is int && d.bdtPaisa == 0
+        && d.checkinStreak is int && d.checkinStreak == 0
+        && d.lastCheckinDay is int && d.lastCheckinDay == 0
+        && d.lastCheckinDate is string && d.lastCheckinDate == ''
+        && d.scratchIndex is int && d.scratchIndex == 0
+        && d.lastScratchDay is int && d.lastScratchDay == 0
+        && d.lastScratchDate is string && d.lastScratchDate == ''
+        && d.quizCorrectTotal is int && d.quizCorrectTotal == 0
+        && d.lastLedgerId is string && d.lastLedgerId == ''
+        && d.lastLedgerDeltaCents is int && d.lastLedgerDeltaCents == 0
+        && d.isBanned == false
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function isValidUserShape(d) {
+      return d.uid is string && d.uid.size() <= 128
+        && d.email is string && d.email.size() <= 160
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
+        && (!('avatarUrl' in d) || isSafeHttpsUrl(d.avatarUrl))
+        && d.referralCode is string && d.referralCode.matches('^[A-Z0-9]{6,16}$')
+        && (!('referredByUid' in d) || d.referredByUid == null || isValidId(d.referredByUid))
+        && d.coinCents is int && d.coinCents >= 0
+        && d.totalEarnedCents is int && d.totalEarnedCents >= 0
+        && d.bdtPaisa is int && d.bdtPaisa >= 0
+        && d.checkinStreak is int && d.checkinStreak >= 0
+        && d.lastCheckinDay is int && d.lastCheckinDay >= 0
+        && d.lastCheckinDate is string && d.lastCheckinDate.size() <= 10
+        && d.scratchIndex is int && d.scratchIndex >= 0 && d.scratchIndex <= 9
+        && d.lastScratchDay is int && d.lastScratchDay >= 0
+        && d.lastScratchDate is string && d.lastScratchDate.size() <= 10
+        && d.quizCorrectTotal is int && d.quizCorrectTotal >= 0
+        && d.lastLedgerId is string && d.lastLedgerId.size() <= 128
+        && d.lastLedgerDeltaCents is int
+        && d.isBanned is bool
+        && d.updatedAt == request.time;
+    }
+
+    function isValidLedgerEntry(uid, entryId, d) {
+      return isValidId(entryId)
+        && d.keys().hasAll(['uid', 'entryType', 'amountCents', 'balanceAfterCents', 'bdDay', 'isTest', 'note', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'entryType', 'amountCents', 'balanceAfterCents', 'bdDay', 'scratchIndexBefore', 'adCompleted', 'isTest', 'refType', 'refId', 'note', 'createdAt'])
+        && d.uid == uid
+        && d.entryType in [
+          'checkin', 'scratch_reward', 'quiz_reward',
+          'tree_plant', 'tree_water', 'tree_harvest',
+          'referral_bonus', 'donation_debit', 'test_reset', 'admin_adjustment',
+          'walking_reward', 'xp_convert', 'bonus_ad'
+        ]
+        && d.amountCents is int
+        && d.balanceAfterCents is int && d.balanceAfterCents >= 0
+        && d.bdDay is int && d.bdDay == bdDayNow()
+        && d.isTest is bool
+        && d.note is string && d.note.size() >= 1 && d.note.size() <= 200
+        && d.createdAt == request.time;
+    }
+
+    function isValidBdtLedgerEntry(uid, entryId, d) {
+      return isValidId(entryId)
+        && d.keys().hasAll(['uid', 'entryType', 'amountPaisa', 'balanceAfterPaisa', 'note', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'entryType', 'amountPaisa', 'balanceAfterPaisa', 'refType', 'refId', 'note', 'createdAt'])
+        && d.uid == uid
+        && d.entryType in ['monthly_share', 'recharge_debit', 'recharge_refund', 'donation_debit', 'admin_adjustment']
+        && d.amountPaisa is int
+        && d.balanceAfterPaisa is int && d.balanceAfterPaisa >= 0
+        && d.note is string && d.note.size() >= 1 && d.note.size() <= 200
+        && d.createdAt == request.time;
+    }
+
+    // Verify ledger doc was CREATED in THIS exact transaction and matches users/{uid} delta
+    function hasMatchingNewLedger(uid) {
+      let lid = incoming().lastLedgerId;
+      let delta = incoming().coinCents - existing().get('coinCents', 0);
+      let path = /databases/$(database)/documents/users/$(uid)/ledger/$(lid);
+      return isValidId(lid)
+        && !exists(path)
+        && existsAfter(path)
+        && getAfter(path).data.uid == uid
+        && (getAfter(path).data.createdAt == request.time || getAfter(path).data.createdAt is timestamp)
+        && getAfter(path).data.amountCents == delta
+        && getAfter(path).data.balanceAfterCents == incoming().coinCents
+        && incoming().lastLedgerDeltaCents == delta;
+    }
+
+    // একটি debit = একটিই অনুরোধ: users/{uid}.lastRequestId-র সাথে ১:১ বাঁধা
+    function newDoc(path) {
+      return !exists(path) && existsAfter(path);
+    }
+    function boundRequest(uid, id) {
+      return getAfter(/databases/$(database)/documents/users/$(uid)).data.get('lastRequestId', '') == id;
+    }
+
+    function isValidTreeSpecies(d) {
+      return d.keys().hasAll(['name', 'emoji', 'plantCostCents', 'waterCostCents', 'requiredWaters', 'realGrowthHours', 'waterCooldownMinutes', 'description', 'isActive'])
+        && d.keys().hasOnly(['name', 'emoji', 'imageUrl', 'plantCostCents', 'waterCostCents', 'requiredWaters', 'realGrowthHours', 'waterCooldownMinutes', 'description', 'isActive'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && d.emoji is string && d.emoji.size() >= 1 && d.emoji.size() <= 8
+        && (!('imageUrl' in d) || isSafeHttpsUrl(d.imageUrl))
+        && d.plantCostCents is int && d.plantCostCents >= 1 && d.plantCostCents <= 1000000
+        && d.waterCostCents is int && d.waterCostCents >= 1 && d.waterCostCents <= 500000
+        && d.requiredWaters is int && d.requiredWaters >= 1 && d.requiredWaters <= 100
+        && d.realGrowthHours is int && d.realGrowthHours >= 1 && d.realGrowthHours <= 8760
+        && d.waterCooldownMinutes is int && d.waterCooldownMinutes >= 0 && d.waterCooldownMinutes <= 10080
+        && d.description is string && d.description.size() <= 200
+        && d.isActive is bool;
+    }
+
+    function isValidTree(d) {
+      return d.keys().hasAll([
+          'userId', 'userName', 'speciesId', 'name', 'emoji', 'location', 'countryCode',
+          'waterCount', 'requiredWaters', 'plantCostCents', 'waterCostCents', 'totalSpentCents',
+          'growthDurationSeconds', 'waterCooldownSeconds', 'matureAt', 'status',
+          'harvestRewardCents', 'harvestBonusCents', 'isRealPlanted', 'plantedAt'
+        ])
+        && d.keys().hasOnly([
+          'userId', 'userName', 'speciesId', 'name', 'emoji', 'location', 'countryCode',
+          'lat', 'lng', 'waterCount', 'requiredWaters', 'plantCostCents', 'waterCostCents',
+          'totalSpentCents', 'growthDurationSeconds', 'waterCooldownSeconds', 'lastWateredAt',
+          'matureAt', 'status', 'harvestRewardCents', 'harvestBonusCents', 'isRealPlanted',
+          'photoUrl', 'plantedAt', 'harvestedAt'
+        ])
+        && isValidId(d.userId)
+        && d.userName is string && d.userName.size() <= 80
+        && isValidId(d.speciesId)
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && d.emoji is string && d.emoji.size() <= 8
+        && d.location is string && d.location.size() >= 1 && d.location.size() <= 60
+        && d.countryCode is string && d.countryCode.size() >= 1 && d.countryCode.size() <= 4
+        && (!('lat' in d) || d.lat == null || (d.lat is number && d.lat >= -90 && d.lat <= 90))
+        && (!('lng' in d) || d.lng == null || (d.lng is number && d.lng >= -180 && d.lng <= 180))
+        && d.waterCount is int && d.waterCount >= 0 && d.waterCount <= d.requiredWaters
+        && d.requiredWaters is int && d.requiredWaters >= 1 && d.requiredWaters <= 100
+        && d.plantCostCents is int && d.plantCostCents >= 1
+        && d.waterCostCents is int && d.waterCostCents >= 1
+        && d.totalSpentCents is int && d.totalSpentCents >= d.plantCostCents
+        && d.growthDurationSeconds is int && d.growthDurationSeconds >= 60
+        && d.waterCooldownSeconds is int && d.waterCooldownSeconds >= 0
+        && d.matureAt is timestamp
+        && d.status in ['growing', 'mature', 'harvested']
+        && d.harvestRewardCents is int && d.harvestRewardCents >= 0
+        && d.harvestBonusCents is int && d.harvestBonusCents >= 0
+        && d.isRealPlanted is bool
+        && (!('photoUrl' in d) || isSafeHttpsUrl(d.photoUrl))
+        && d.plantedAt is timestamp
+        && (!('lastWateredAt' in d) || d.lastWateredAt == null || d.lastWateredAt is timestamp)
+        && (!('harvestedAt' in d) || d.harvestedAt == null || d.harvestedAt is timestamp);
+    }
+
+    // ===== 1. USERS & ATOMIC LEDGERS =====
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid) && isOwner(uid) && isValidUserCreate(uid, incoming());
+
+      allow update: if isValidId(uid) && isValidUserShape(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().referralCode == existing().referralCode
+        && (
+          // Admin actions: ban/unban, referral approval (+500 coins), monthly share (BDT), test coin reset
+          isAdmin()
+          || (
+            isVerified() && isOwner(uid) && existing().get('isBanned', false) == false
+            && incoming().isBanned == existing().get('isBanned', false)
+            && incoming().get('referredByUid', null) == existing().get('referredByUid', null)
+            && (
+              // Action A: Profile name/avatar edit only
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarUrl', 'updatedAt'])
+              // Action B: Daily Check-In (+25 units = 0.25 coin, once per BD day)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'coinCents', 'totalEarnedCents', 'checkinStreak', 'lastCheckinDay',
+                  'lastCheckinDate', 'lastLedgerId', 'lastLedgerDeltaCents', 'updatedAt'
+                ])
+                && incoming().lastCheckinDay == bdDayNow()
+                && existing().get('lastCheckinDay', 0) < bdDayNow()
+                && incoming().lastLedgerId == 'checkin_' + string(bdDayNow())
+                && incoming().coinCents == existing().get('coinCents', 0) + 25
+                && incoming().totalEarnedCents == existing().get('totalEarnedCents', 0) + 25
+                && hasMatchingNewLedger(uid)
+                && (
+                  (existing().get('lastCheckinDay', 0) == bdDayNow() - 1 && incoming().checkinStreak == existing().get('checkinStreak', 0) + 1)
+                  || (existing().get('lastCheckinDay', 0) != bdDayNow() - 1 && incoming().checkinStreak == 1)
+                )
+              )
+              // Action C: Daily Scratch Card (strictly follows reward cycle, once per BD day)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'coinCents', 'totalEarnedCents', 'scratchIndex', 'lastScratchDay',
+                  'lastScratchDate', 'lastLedgerId', 'lastLedgerDeltaCents', 'updatedAt'
+                ])
+                && incoming().lastScratchDay == bdDayNow()
+                && existing().get('lastScratchDay', 0) < bdDayNow()
+                && incoming().lastLedgerId == 'scratch_' + string(bdDayNow())
+                && incoming().scratchIndex == (existing().get('scratchIndex', 0) + 1) % 10
+                && incoming().coinCents == existing().get('coinCents', 0) + scratchRewardForIndex(existing().get('scratchIndex', 0))
+                && incoming().totalEarnedCents == existing().get('totalEarnedCents', 0) + scratchRewardForIndex(existing().get('scratchIndex', 0))
+                && hasMatchingNewLedger(uid)
+              )
+              // Action D: Quiz Reward (+50 units = 0.50 coin)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'coinCents', 'totalEarnedCents', 'quizCorrectTotal',
+                  'lastLedgerId', 'lastLedgerDeltaCents', 'updatedAt'
+                ])
+                && incoming().quizCorrectTotal == existing().get('quizCorrectTotal', 0) + 1
+                && incoming().coinCents == existing().get('coinCents', 0) + 50
+                && incoming().totalEarnedCents == existing().get('totalEarnedCents', 0) + 50
+                && hasMatchingNewLedger(uid)
+              )
+              // Action E: Coin Spend (tree plant, tree water, coin donation)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'coinCents', 'lastLedgerId', 'lastLedgerDeltaCents', 'updatedAt'
+                ])
+                && incoming().coinCents < existing().get('coinCents', 0)
+                && hasMatchingNewLedger(uid)
+              )
+              // Action F: Tree Harvest (coin credit strictly matched to new ledger entry)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'coinCents', 'totalEarnedCents', 'lastLedgerId', 'lastLedgerDeltaCents', 'updatedAt'
+                ])
+                && incoming().coinCents > existing().get('coinCents', 0)
+                && incoming().totalEarnedCents == existing().get('totalEarnedCents', 0) + (incoming().coinCents - existing().get('coinCents', 0))
+                && incoming().lastLedgerId.matches('^harvest_[a-zA-Z0-9_-]+$')
+                && hasMatchingNewLedger(uid)
+              )
+              // Action G: BDT Spend (mobile recharge request or BDT donation)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['bdtPaisa', 'lastRequestId', 'updatedAt'])
+                && incoming().bdtPaisa < existing().get('bdtPaisa', 0)
+                && isValidId(incoming().lastRequestId)
+                && (
+                  (incoming().lastRequestId.matches('^rd_.+') && newDoc(/databases/$(database)/documents/redemptions/$(incoming().lastRequestId)))
+                  || (incoming().lastRequestId.matches('^dn_.+') && newDoc(/databases/$(database)/documents/donations/$(incoming().lastRequestId)))
+                )
+              )
+              // Action K: optional bonus ad (1 coin, 20 min gap, max 5 per BD day; unrelated to TV/video)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'coinCents', 'totalEarnedCents', 'bonusDay', 'bonusCount', 'lastBonusAt',
+                  'lastLedgerId', 'lastLedgerDeltaCents', 'updatedAt'
+                ])
+                && incoming().coinCents == existing().get('coinCents', 0) + 100
+                && incoming().totalEarnedCents == existing().get('totalEarnedCents', 0) + 100
+                && incoming().bonusDay == bdDayNow()
+                && incoming().lastBonusAt == request.time
+                && (!('lastBonusAt' in existing()) || request.time >= existing().lastBonusAt + duration.value(20, 'm'))
+                && (
+                  (existing().get('bonusDay', 0) == bdDayNow()
+                    && incoming().bonusCount == existing().get('bonusCount', 0) + 1
+                    && incoming().bonusCount <= 5)
+                  || (existing().get('bonusDay', 0) < bdDayNow() && incoming().bonusCount == 1)
+                )
+                && incoming().lastLedgerId == 'bonus_' + string(bdDayNow()) + '_' + string(incoming().bonusCount)
+                && hasMatchingNewLedger(uid)
+              )
+              // Action J: one quiz attempt, max 100 per BD day
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['quizDay', 'quizAttemptsToday', 'lastAttemptId', 'updatedAt'])
+                && incoming().quizDay == bdDayNow()
+                && (
+                  (existing().get('quizDay', 0) == bdDayNow()
+                    && incoming().quizAttemptsToday == existing().get('quizAttemptsToday', 0) + 1
+                    && incoming().quizAttemptsToday <= 100)
+                  || (existing().get('quizDay', 0) < bdDayNow() && incoming().quizAttemptsToday == 1)
+                )
+                && isValidId(incoming().lastAttemptId)
+                && newDoc(/databases/$(database)/documents/quiz_attempts/$(incoming().lastAttemptId))
+              )
+              // Action H: Walkinghub milestone reward (+5000 units = 50 coins per 50,000 cumulative steps, strictly once per milestone)
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'coinCents', 'totalEarnedCents', 'lastLedgerId', 'lastLedgerDeltaCents', 'updatedAt'
+                ])
+                && incoming().coinCents == existing().get('coinCents', 0) + 5000
+                && incoming().totalEarnedCents == existing().get('totalEarnedCents', 0) + 5000
+                && incoming().lastLedgerId.matches('^walk_m[0-9]+$')
+                && hasMatchingNewLedger(uid)
+              )
+            )
+          )
+        );
+
+      // Immutable Coin Ledger subcollection
+      match /ledger/{entryId} {
+        allow get: if isValidId(uid) && isValidId(entryId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow update, delete: if false;
+
+        allow create: if isValidId(uid) && isValidLedgerEntry(uid, entryId, incoming())
+          && (
+            (isAdmin() && incoming().entryType in ['referral_bonus', 'test_reset', 'admin_adjustment', 'xp_convert'])
+            || (
+              isVerified() && isOwner(uid) && userNotBanned(uid)
+              && getAfter(/databases/$(database)/documents/users/$(uid)).data.coinCents == incoming().balanceAfterCents
+              && getAfter(/databases/$(database)/documents/users/$(uid)).data.lastLedgerId == entryId
+              && getAfter(/databases/$(database)/documents/users/$(uid)).data.coinCents == get(/databases/$(database)/documents/users/$(uid)).data.get('coinCents', 0) + incoming().amountCents
+              && (
+                // Check-in: strictly 25 units (0.25 coin), once per BD day
+                (
+                  incoming().entryType == 'checkin'
+                  && entryId == 'checkin_' + string(bdDayNow())
+                  && incoming().amountCents == 25
+                )
+                // Scratch: strictly follows user's cycle index & requires adCompleted == true
+                || (
+                  incoming().entryType == 'scratch_reward'
+                  && entryId == 'scratch_' + string(bdDayNow())
+                  && incoming().adCompleted == true
+                  && incoming().scratchIndexBefore == get(/databases/$(database)/documents/users/$(uid)).data.get('scratchIndex', 0)
+                  && incoming().amountCents == scratchRewardForIndex(incoming().scratchIndexBefore)
+                )
+                // Quiz reward: strictly 50 units (0.50 coin)
+                || (
+                  incoming().entryType == 'quiz_reward'
+                  && incoming().refType == 'quiz'
+                  && isValidId(incoming().refId)
+                  && entryId == 'quiz_' + incoming().refId + '_' + string(bdDayNow())
+                  && incoming().amountCents == 50
+                  && exists(/databases/$(database)/documents/quiz_attempts/$(uid + '_' + incoming().refId + '_' + string(bdDayNow())))
+                  && get(/databases/$(database)/documents/quiz_attempts/$(uid + '_' + incoming().refId + '_' + string(bdDayNow()))).data.selectedIndex
+                     == get(/databases/$(database)/documents/quiz_answers/$(incoming().refId)).data.correctIndex
+                )
+                // Bonus ad: 1 coin; time gap and daily limit are checked on the user document
+                || (
+                  incoming().entryType == 'bonus_ad'
+                  && entryId == 'bonus_' + string(bdDayNow()) + '_' + string(getAfter(/databases/$(database)/documents/users/$(uid)).data.bonusCount)
+                  && incoming().adCompleted == true
+                  && incoming().amountCents == 100
+                )
+                // Tree plant: strictly negative plantCostCents of active species owned by this user
+                || (
+                  incoming().entryType == 'tree_plant'
+                  && incoming().refType == 'tree'
+                  && isValidId(incoming().refId)
+                  && entryId == 'plant_' + incoming().refId
+                  && existsAfter(/databases/$(database)/documents/trees/$(incoming().refId))
+                  && getAfter(/databases/$(database)/documents/trees/$(incoming().refId)).data.userId == uid
+                  && incoming().amountCents == -getAfter(/databases/$(database)/documents/trees/$(incoming().refId)).data.plantCostCents
+                  && incoming().amountCents < 0
+                )
+                // Tree water: strictly negative waterCostCents of that user's tree, exact next water slot
+                || (
+                  incoming().entryType == 'tree_water'
+                  && incoming().refType == 'tree'
+                  && isValidId(incoming().refId)
+                  && exists(/databases/$(database)/documents/trees/$(incoming().refId))
+                  && existsAfter(/databases/$(database)/documents/trees/$(incoming().refId))
+                  && get(/databases/$(database)/documents/trees/$(incoming().refId)).data.userId == uid
+                  && entryId == 'water_' + incoming().refId + '_' + string(getAfter(/databases/$(database)/documents/trees/$(incoming().refId)).data.waterCount)
+                  && getAfter(/databases/$(database)/documents/trees/$(incoming().refId)).data.waterCount == get(/databases/$(database)/documents/trees/$(incoming().refId)).data.waterCount + 1
+                  && incoming().amountCents == -get(/databases/$(database)/documents/trees/$(incoming().refId)).data.waterCostCents
+                  && incoming().amountCents < 0
+                )
+                // Tree harvest: strictly once, BOTH time & water met, reward <= 2x totalSpent (bonus capped by maxTreeBonusPerTree)
+                || (
+                  incoming().entryType == 'tree_harvest'
+                  && incoming().refType == 'tree'
+                  && isValidId(incoming().refId)
+                  && entryId == 'harvest_' + incoming().refId
+                  && exists(/databases/$(database)/documents/trees/$(incoming().refId))
+                  && get(/databases/$(database)/documents/trees/$(incoming().refId)).data.status != 'harvested'
+                  && get(/databases/$(database)/documents/trees/$(incoming().refId)).data.userId == uid
+                  && request.time >= get(/databases/$(database)/documents/trees/$(incoming().refId)).data.matureAt
+                  && get(/databases/$(database)/documents/trees/$(incoming().refId)).data.waterCount >= get(/databases/$(database)/documents/trees/$(incoming().refId)).data.requiredWaters
+                  && getAfter(/databases/$(database)/documents/trees/$(incoming().refId)).data.status == 'harvested'
+                  && incoming().amountCents >= get(/databases/$(database)/documents/trees/$(incoming().refId)).data.totalSpentCents
+                  && incoming().amountCents <= get(/databases/$(database)/documents/trees/$(incoming().refId)).data.totalSpentCents * 2
+                  && incoming().amountCents <= get(/databases/$(database)/documents/trees/$(incoming().refId)).data.totalSpentCents + maxTreeBonusPerTree()
+                  && getAfter(/databases/$(database)/documents/trees/$(incoming().refId)).data.harvestRewardCents == incoming().amountCents
+                )
+                // Coin donation debit
+                || (
+                  incoming().entryType == 'donation_debit'
+                  && incoming().refType == 'donation'
+                  && isValidId(incoming().refId)
+                  && incoming().amountCents <= -100
+                  && entryId == 'donation_' + incoming().refId
+                  && !exists(/databases/$(database)/documents/donations/$(incoming().refId))
+                  && existsAfter(/databases/$(database)/documents/donations/$(incoming().refId))
+                  && getAfter(/databases/$(database)/documents/donations/$(incoming().refId)).data.uid == uid
+                  && getAfter(/databases/$(database)/documents/donations/$(incoming().refId)).data.source == 'coin'
+                  && getAfter(/databases/$(database)/documents/donations/$(incoming().refId)).data.coinsUsedCents == -incoming().amountCents
+                )
+                // Walkinghub milestone reward: strictly 50 coins (5000 cents) per 50,000 cumulative steps, once per milestone
+                || (
+                  incoming().entryType == 'walking_reward'
+                  && incoming().refType == 'walking'
+                  && isValidId(incoming().refId)
+                  && incoming().amountCents == 5000
+                  && exists(/databases/$(database)/documents/walking_users/$(uid))
+                  && existsAfter(/databases/$(database)/documents/walking_users/$(uid))
+                  && get(/databases/$(database)/documents/walking_users/$(uid)).data.get('isBlocked', false) == false
+                  && getAfter(/databases/$(database)/documents/walking_users/$(uid)).data.claimedMilestones == get(/databases/$(database)/documents/walking_users/$(uid)).data.get('claimedMilestones', 0) + 1
+                  && get(/databases/$(database)/documents/walking_users/$(uid)).data.get('totalSteps', 0) >= getAfter(/databases/$(database)/documents/walking_users/$(uid)).data.claimedMilestones * 50000
+                  && entryId == 'walk_m' + string(getAfter(/databases/$(database)/documents/walking_users/$(uid)).data.claimedMilestones)
+                  && incoming().refId == 'm' + string(getAfter(/databases/$(database)/documents/walking_users/$(uid)).data.claimedMilestones)
+                )
+              )
+            )
+          );
+      }
+
+      // Immutable BDT Ledger subcollection
+      match /bdt_ledger/{entryId} {
+        allow get: if isValidId(uid) && isValidId(entryId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow update, delete: if false;
+        allow create: if isValidId(uid) && isValidBdtLedgerEntry(uid, entryId, incoming())
+          && (
+            isAdmin()
+            || (
+              isVerified() && isOwner(uid) && userNotBanned(uid)
+              && incoming().entryType in ['recharge_debit', 'donation_debit']
+              && incoming().amountPaisa < 0
+              && boundRequest(uid, entryId)
+              && getAfter(/databases/$(database)/documents/users/$(uid)).data.bdtPaisa == incoming().balanceAfterPaisa
+              && getAfter(/databases/$(database)/documents/users/$(uid)).data.bdtPaisa == get(/databases/$(database)/documents/users/$(uid)).data.bdtPaisa + incoming().amountPaisa
+            )
+          );
+      }
+
+      // Strictly private IronMind personal workspace: ONLY the owner can read/write (NOT even admin)
+      match /ironmind/{docId} {
+        allow get, list, create, update, delete: if isValidId(uid) && isValidId(docId) && isOwner(uid);
+      }
+    }
+
+    // ===== 2. PUBLIC LEADERBOARD (no PII / no email) =====
+    match /leaderboard/{uid} {
+      allow get, list: if true;
+      allow create, update: if isValidId(uid)
+        && incoming().keys().hasAll(['uid', 'name', 'coinCents', 'quizCorrectTotal', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'name', 'coinCents', 'quizCorrectTotal', 'updatedAt'])
+        && incoming().uid == uid
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80
+        && incoming().coinCents is int && incoming().coinCents >= 0
+        && incoming().quizCorrectTotal is int && incoming().quizCorrectTotal >= 0
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().coinCents == getAfter(/databases/$(database)/documents/users/$(uid)).data.coinCents
+            && incoming().quizCorrectTotal == getAfter(/databases/$(database)/documents/users/$(uid)).data.get('quizCorrectTotal', 0)
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    // ===== 3. REFERRALS (single-use per friend; admin approves at 5,000 coins for 500-coin bonus) =====
+    match /referral_codes/{code} {
+      allow get: if isSignedIn() && code.matches('^[A-Z0-9]{6,16}$');
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && code.matches('^[A-Z0-9]{6,16}$')
+        && incoming().keys().hasAll(['uid', 'code', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'code', 'createdAt'])
+        && incoming().uid == request.auth.uid
+        && incoming().code == code
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /referrals/{friendUid} {
+      allow get: if isValidId(friendUid) && (
+        isAdmin()
+        || isOwner(friendUid)
+        || (isSignedIn() && resource.data.referrerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.referrerUid == request.auth.uid);
+
+      allow create: if isValidId(friendUid) && isOwner(friendUid)
+        && incoming().keys().hasAll(['friendUid', 'friendName', 'referrerUid', 'codeUsed', 'status', 'bonusCents', 'createdAt'])
+        && incoming().keys().hasOnly(['friendUid', 'friendName', 'referrerUid', 'codeUsed', 'status', 'bonusCents', 'createdAt'])
+        && incoming().friendUid == friendUid
+        && incoming().friendName is string && incoming().friendName.size() >= 1 && incoming().friendName.size() <= 80
+        && isValidId(incoming().referrerUid)
+        && incoming().referrerUid != friendUid
+        && exists(/databases/$(database)/documents/users/$(incoming().referrerUid))
+        && incoming().codeUsed is string && incoming().codeUsed.matches('^[A-Z0-9]{6,16}$')
+        && incoming().status == 'pending'
+        && incoming().bonusCents == 50000
+        && incoming().createdAt == request.time;
+
+      // Only admin can approve/reject, and NEVER twice (terminal state lock)
+      allow update: if isValidId(friendUid) && isAdmin()
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().friendUid == existing().friendUid
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().bonusCents == 50000
+        && incoming().createdAt == existing().createdAt
+        && incoming().reviewedBy == request.auth.uid
+        && incoming().reviewedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy'])
+        && (
+          incoming().status == 'rejected'
+          || (
+            incoming().status == 'approved'
+            && get(/databases/$(database)/documents/users/$(friendUid)).data.totalEarnedCents >= 500000
+          )
+        );
+      allow delete: if false;
+    }
+
+    // ===== 4. MONTHLY 50/30/20 SHARE (immutable per YYYY-MM — same month cannot be divided twice) =====
+    match /monthly_shares/{monthKey} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && incoming().keys().hasAll([
+          'monthKey', 'revenuePaisa', 'sharePct', 'poolPaisa',
+          'carbonSharePct', 'carbonPoolPaisa', 'opsSharePct', 'opsPoolPaisa',
+          'distributedPaisa', 'totalCoinsSnapshotCents', 'eligibleUserCount',
+          'approvedBy', 'approvedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'monthKey', 'revenuePaisa', 'sharePct', 'poolPaisa',
+          'carbonSharePct', 'carbonPoolPaisa', 'opsSharePct', 'opsPoolPaisa',
+          'distributedPaisa', 'totalCoinsSnapshotCents', 'eligibleUserCount',
+          'approvedBy', 'approvedAt'
+        ])
+        && incoming().monthKey == monthKey
+        && incoming().revenuePaisa is int && incoming().revenuePaisa >= 100
+        && incoming().sharePct == 50
+        && incoming().poolPaisa is int && incoming().poolPaisa == math.floor(incoming().revenuePaisa * 50 / 100)
+        && incoming().carbonSharePct == 30
+        && incoming().carbonPoolPaisa is int && incoming().carbonPoolPaisa == math.floor(incoming().revenuePaisa * 30 / 100)
+        && incoming().opsSharePct == 20
+        && incoming().opsPoolPaisa is int && incoming().opsPoolPaisa == incoming().revenuePaisa - incoming().poolPaisa - incoming().carbonPoolPaisa
+        && incoming().distributedPaisa is int && incoming().distributedPaisa <= incoming().poolPaisa
+        && incoming().totalCoinsSnapshotCents is int && incoming().totalCoinsSnapshotCents > 0
+        && incoming().eligibleUserCount is int && incoming().eligibleUserCount > 0
+        && incoming().approvedBy == request.auth.uid
+        && incoming().approvedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ===== 5. TREE SPECIES & TREES =====
+    match /tree_species/{speciesId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(speciesId) && isAdmin() && isValidTreeSpecies(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /trees/{treeId} {
+      allow get: if isValidId(treeId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(treeId) && isVerified() && userNotBanned(request.auth.uid)
+        && isValidTree(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'growing'
+        && incoming().waterCount == 0
+        && incoming().isRealPlanted == false
+        && incoming().harvestRewardCents == 0
+        && incoming().harvestBonusCents == 0
+        && incoming().plantedAt == request.time
+        && exists(/databases/$(database)/documents/tree_species/$(incoming().speciesId))
+        && get(/databases/$(database)/documents/tree_species/$(incoming().speciesId)).data.isActive == true
+        && incoming().plantCostCents == get(/databases/$(database)/documents/tree_species/$(incoming().speciesId)).data.plantCostCents
+        && incoming().totalSpentCents == incoming().plantCostCents
+        && incoming().waterCostCents == get(/databases/$(database)/documents/tree_species/$(incoming().speciesId)).data.waterCostCents
+        && incoming().requiredWaters == get(/databases/$(database)/documents/tree_species/$(incoming().speciesId)).data.requiredWaters
+        && incoming().waterCooldownSeconds == get(/databases/$(database)/documents/tree_species/$(incoming().speciesId)).data.waterCooldownMinutes * 60
+        // Half of admin real growth hours (realGrowthHours * 3600 / 2 == realGrowthHours * 1800)
+        && incoming().growthDurationSeconds == get(/databases/$(database)/documents/tree_species/$(incoming().speciesId)).data.realGrowthHours * 1800
+        && incoming().matureAt >= request.time + duration.value(incoming().growthDurationSeconds - 60, 's')
+        && incoming().matureAt <= request.time + duration.value(incoming().growthDurationSeconds + 60, 's')
+        && ledgerExistsAfter(request.auth.uid, 'plant_' + treeId);
+
+      allow update: if isValidId(treeId) && isValidTree(incoming())
+        && incoming().userId == existing().userId
+        && incoming().speciesId == existing().speciesId
+        && incoming().plantCostCents == existing().plantCostCents
+        && incoming().waterCostCents == existing().waterCostCents
+        && incoming().requiredWaters == existing().requiredWaters
+        && incoming().growthDurationSeconds == existing().growthDurationSeconds
+        && incoming().waterCooldownSeconds == existing().waterCooldownSeconds
+        && incoming().plantedAt == existing().plantedAt
+        && incoming().matureAt == existing().matureAt
+        && (
+          // Admin: mark real-world planted or set verified https photo URL
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isRealPlanted', 'photoUrl'])
+          )
+          || (
+            isVerified() && isOwner(existing().userId) && userNotBanned(request.auth.uid)
+            && incoming().isRealPlanted == existing().isRealPlanted
+            && (
+              // Owner Action: Update https photo URL
+              incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl'])
+              // Owner Action: Water tree (enforce cooldown + slot ledger)
+              || (
+                existing().status != 'harvested'
+                && existing().waterCount < existing().requiredWaters
+                && incoming().diff(existing()).affectedKeys().hasOnly(['waterCount', 'totalSpentCents', 'lastWateredAt'])
+                && incoming().waterCount == existing().waterCount + 1
+                && incoming().totalSpentCents == existing().totalSpentCents + existing().waterCostCents
+                && incoming().lastWateredAt == request.time
+                && (
+                  !('lastWateredAt' in existing())
+                  || existing().lastWateredAt == null
+                  || request.time >= existing().lastWateredAt + duration.value(existing().waterCooldownSeconds, 's')
+                )
+                && ledgerExistsAfter(request.auth.uid, 'water_' + treeId + '_' + string(incoming().waterCount))
+              )
+              // Owner Action: Harvest (strictly once, both time & water ready)
+              || (
+                existing().status != 'harvested'
+                && request.time >= existing().matureAt
+                && existing().waterCount >= existing().requiredWaters
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'harvestRewardCents', 'harvestBonusCents', 'harvestedAt'])
+                && incoming().status == 'harvested'
+                && incoming().harvestedAt == request.time
+                && incoming().harvestRewardCents >= existing().totalSpentCents
+                && incoming().harvestRewardCents <= existing().totalSpentCents * 2
+                && incoming().harvestRewardCents <= existing().totalSpentCents + maxTreeBonusPerTree()
+                && incoming().harvestBonusCents == incoming().harvestRewardCents - existing().totalSpentCents
+                && ledgerExistsAfter(request.auth.uid, 'harvest_' + treeId)
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ===== 6. QUIZ (answers are kept apart from questions) =====
+    match /quiz_questions/{questionId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(questionId) && isAdmin()
+        && incoming().keys().hasAll(['category', 'question', 'options', 'isActive'])
+        && incoming().keys().hasOnly(['category', 'question', 'options', 'isActive'])
+        && incoming().category is string && incoming().category.size() <= 60
+        && incoming().question is string && incoming().question.size() >= 3 && incoming().question.size() <= 300
+        && incoming().options is list && incoming().options.size() == 4
+        && incoming().isActive is bool;
+      allow delete: if isAdmin();
+    }
+
+    match /quiz_answers/{questionId} {
+      // ইউজার আজকের উত্তর জমা দেওয়ার পরেই সঠিক উত্তর দেখতে পারবে
+      allow get: if isAdmin() || (isSignedIn()
+        && exists(/databases/$(database)/documents/quiz_attempts/$(request.auth.uid + '_' + questionId + '_' + string(bdDayNow()))));
+      allow list: if isAdmin();
+      allow create, update: if isValidId(questionId) && isAdmin()
+        && incoming().keys().hasOnly(['correctIndex', 'explanation'])
+        && incoming().correctIndex is int && incoming().correctIndex >= 0 && incoming().correctIndex <= 3
+        && incoming().explanation is string && incoming().explanation.size() <= 300;
+      allow delete: if isAdmin();
+    }
+
+    match /quiz_attempts/{attemptId} {
+      allow get: if isValidId(attemptId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(attemptId) && isVerified() && userNotBanned(request.auth.uid)
+        && incoming().keys().hasAll(['uid', 'questionId', 'bdDay', 'selectedIndex', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'questionId', 'bdDay', 'selectedIndex', 'createdAt'])
+        && incoming().uid == request.auth.uid
+        && isValidId(incoming().questionId)
+        && incoming().bdDay == bdDayNow()
+        && attemptId == request.auth.uid + '_' + incoming().questionId + '_' + string(bdDayNow())
+        && incoming().selectedIndex is int && incoming().selectedIndex >= 0 && incoming().selectedIndex <= 3
+        && get(/databases/$(database)/documents/quiz_questions/$(incoming().questionId)).data.isActive == true
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('lastAttemptId', '') == attemptId
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ===== 7. RECHARGE REDEMPTIONS & DONATIONS =====
+    match /redemptions/{redemptionId} {
+      allow get: if isValidId(redemptionId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(redemptionId) && isVerified() && userNotBanned(request.auth.uid)
+        && incoming().keys().hasAll(['uid', 'userName', 'operator', 'mobileNumber', 'amountPaisa', 'status', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'userName', 'operator', 'mobileNumber', 'amountPaisa', 'status', 'adminNote', 'createdAt'])
+        && incoming().uid == request.auth.uid
+        && incoming().userName is string && incoming().userName.size() <= 80
+        && incoming().operator in ['Grameenphone', 'Robi', 'Banglalink', 'Airtel', 'Teletalk']
+        && incoming().mobileNumber is string && incoming().mobileNumber.matches('^01[3-9][0-9]{8}$')
+        && incoming().amountPaisa is int && incoming().amountPaisa >= 2000 && incoming().amountPaisa <= 500000
+        && incoming().status == 'pending'
+        && redemptionId.matches('^rd_.+')
+        && boundRequest(request.auth.uid, redemptionId)
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/bdt_ledger/$(redemptionId))
+        && bdtDecreasedBy(request.auth.uid, incoming().amountPaisa)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(redemptionId) && isAdmin()
+        && existing().status in ['pending', 'approved']
+        && incoming().status in ['approved', 'paid', 'rejected']
+        && incoming().uid == existing().uid
+        && incoming().amountPaisa == existing().amountPaisa
+        && incoming().reviewedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedAt']);
+      allow delete: if false;
+    }
+
+    match /donation_orgs/{orgId} {
+      allow get, list: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin();
+    }
+
+    match /donations/{donationId} {
+      allow get: if isValidId(donationId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(donationId) && isVerified() && userNotBanned(request.auth.uid)
+        && incoming().keys().hasAll(['uid', 'orgId', 'orgName', 'source', 'amountPaisa', 'coinsUsedCents', 'receiptCode', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'orgId', 'orgName', 'source', 'amountPaisa', 'coinsUsedCents', 'receiptCode', 'createdAt'])
+        && incoming().uid == request.auth.uid
+        && exists(/databases/$(database)/documents/donation_orgs/$(incoming().orgId))
+        && incoming().source in ['bdt', 'coin']
+        && incoming().amountPaisa is int && incoming().amountPaisa >= 0
+        && incoming().coinsUsedCents is int && incoming().coinsUsedCents >= 0
+        && (
+          (incoming().source == 'bdt' && incoming().amountPaisa >= 1 && incoming().coinsUsedCents == 0
+            && boundRequest(request.auth.uid, donationId)
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/bdt_ledger/$(donationId))
+            && bdtDecreasedBy(request.auth.uid, incoming().amountPaisa))
+          || (incoming().source == 'coin' && incoming().amountPaisa == 0 && incoming().coinsUsedCents >= 100
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastLedgerId == 'donation_' + donationId
+            && newDoc(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$('donation_' + donationId))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$('donation_' + donationId)).data.amountCents == -incoming().coinsUsedCents)
+        )
+        && donationId.matches('^dn_.+')
+        && incoming().receiptCode is string && incoming().receiptCode.size() <= 24
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ===== 8. APP SETTINGS & LIVE TV =====
+    match /app_config/settings {
+      allow get: if true;
+      allow create, update: if isAdmin()
+        && incoming().keys().hasAll([
+          'dailyCheckinCoinCents', 'quizRewardCoinCents', 'quizDailyLimit',
+          'coinsPerBdt', 'minRechargeBdt', 'treeDailyBonusLimitCents',
+          'treeMaxBonusPerTreeCents', 'testAdsEnabled', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'dailyCheckinCoinCents', 'quizRewardCoinCents', 'quizDailyLimit',
+          'coinsPerBdt', 'minRechargeBdt', 'treeDailyBonusLimitCents',
+          'treeMaxBonusPerTreeCents', 'testAdsEnabled', 'updatedAt'
+        ])
+        && incoming().dailyCheckinCoinCents is int && incoming().dailyCheckinCoinCents == 25
+        && incoming().quizRewardCoinCents is int && incoming().quizRewardCoinCents == 50
+        && incoming().quizDailyLimit is int && incoming().quizDailyLimit >= 1 && incoming().quizDailyLimit <= 500
+        && incoming().coinsPerBdt is int && incoming().coinsPerBdt >= 1 && incoming().coinsPerBdt <= 100000
+        && incoming().minRechargeBdt is int && incoming().minRechargeBdt >= 1 && incoming().minRechargeBdt <= 10000
+        && incoming().treeDailyBonusLimitCents is int && incoming().treeDailyBonusLimitCents >= 0 && incoming().treeDailyBonusLimitCents <= 10000000
+        && incoming().treeMaxBonusPerTreeCents is int && incoming().treeMaxBonusPerTreeCents >= 0 && incoming().treeMaxBonusPerTreeCents <= 10000000
+        && incoming().testAdsEnabled is bool
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /tv_channels/{channelId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ===== 9. WALKINGHUB (no GPS coordinates/paths stored; daily cap 15,000 steps; 50 coins per 50,000 steps) =====
+    match /walking_users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid) && isVerified() && isOwner(uid) && userNotBanned(uid)
+        && incoming().keys().hasAll([
+          'uid', 'userName', 'userEmail', 'totalSteps', 'claimedMilestones',
+          'todayBdDay', 'todaySteps', 'todayDistanceMeters', 'todayFlaggedCount',
+          'maxSpeedKmh', 'isSuspicious', 'isBlocked', 'lastSyncedAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'userName', 'userEmail', 'totalSteps', 'claimedMilestones',
+          'todayBdDay', 'todaySteps', 'todayDistanceMeters', 'todayFlaggedCount',
+          'maxSpeedKmh', 'isSuspicious', 'isBlocked', 'lastSyncedAt', 'updatedAt'
+        ])
+        && incoming().uid == uid
+        && incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 80
+        && incoming().userEmail is string && incoming().userEmail.size() <= 160
+        && incoming().todayBdDay is int && incoming().todayBdDay == bdDayNow()
+        && incoming().todaySteps is int && incoming().todaySteps >= 0 && incoming().todaySteps <= 15000
+        && incoming().totalSteps is int && incoming().totalSteps == incoming().todaySteps
+        && incoming().claimedMilestones is int && incoming().claimedMilestones == 0
+        && incoming().todayDistanceMeters is int && incoming().todayDistanceMeters >= 0 && incoming().todayDistanceMeters <= 12000
+        && incoming().todayFlaggedCount is int && incoming().todayFlaggedCount >= 0
+        && incoming().maxSpeedKmh is number && incoming().maxSpeedKmh >= 0 && incoming().maxSpeedKmh <= 250
+        && incoming().isSuspicious is bool
+        && incoming().isBlocked == false
+        && incoming().lastSyncedAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid) && (
+        // Admin can block/unblock or clear suspicious flag
+        (
+          isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isBlocked', 'isSuspicious', 'updatedAt'])
+          && incoming().isBlocked is bool
+          && incoming().isSuspicious is bool
+          && incoming().updatedAt == request.time
+        )
+        || (
+          isVerified() && isOwner(uid) && userNotBanned(uid)
+          && existing().get('isBlocked', false) == false
+          && incoming().isBlocked == false
+          && incoming().uid == existing().uid
+          && incoming().keys().hasOnly([
+            'uid', 'userName', 'userEmail', 'totalSteps', 'claimedMilestones',
+            'todayBdDay', 'todaySteps', 'todayDistanceMeters', 'todayFlaggedCount',
+            'maxSpeedKmh', 'isSuspicious', 'isBlocked', 'lastSyncedAt', 'updatedAt'
+          ])
+          && incoming().updatedAt == request.time
+          && (
+            // Sync daily steps (no GPS routes allowed; strictly capped at 15,000 steps per BD day)
+            (
+              incoming().claimedMilestones == existing().get('claimedMilestones', 0)
+              && incoming().todayBdDay is int && incoming().todayBdDay == bdDayNow()
+              && incoming().todaySteps is int && incoming().todaySteps >= 0 && incoming().todaySteps <= 15000
+              && incoming().todayDistanceMeters is int && incoming().todayDistanceMeters >= 0 && incoming().todayDistanceMeters <= 12000
+              && incoming().todayFlaggedCount is int && incoming().todayFlaggedCount >= 0
+              && incoming().maxSpeedKmh is number && incoming().maxSpeedKmh >= 0 && incoming().maxSpeedKmh <= 250
+              && incoming().isSuspicious is bool
+              && incoming().lastSyncedAt == request.time
+              && (
+                (
+                  existing().get('todayBdDay', 0) == bdDayNow()
+                  && incoming().todaySteps >= existing().get('todaySteps', 0)
+                  && incoming().totalSteps == existing().get('totalSteps', 0) + (incoming().todaySteps - existing().get('todaySteps', 0))
+                )
+                || (
+                  existing().get('todayBdDay', 0) < bdDayNow()
+                  && incoming().totalSteps == existing().get('totalSteps', 0) + incoming().todaySteps
+                )
+              )
+            )
+            // Claim one 50,000-step milestone reward (+50 coins) atomically with ledger entry
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['claimedMilestones', 'updatedAt'])
+              && incoming().claimedMilestones is int
+              && incoming().claimedMilestones == existing().get('claimedMilestones', 0) + 1
+              && existing().get('totalSteps', 0) >= incoming().claimedMilestones * 50000
+              && ledgerExistsAfter(uid, 'walk_m' + string(incoming().claimedMilestones))
+            )
+          )
+        )
+      );
+
+      allow delete: if false;
+
+      match /daily/{dayId} {
+        allow get: if isValidId(uid) && dayId.matches('^[0-9]+$') && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+
+        allow create, update: if isValidId(uid) && isVerified() && isOwner(uid) && userNotBanned(uid)
+          && dayId == string(bdDayNow())
+          && incoming().keys().hasAll(['uid', 'bdDay', 'dateStr', 'steps', 'distanceMeters', 'flaggedCount', 'maxSpeedKmh', 'updatedAt'])
+          && incoming().keys().hasOnly(['uid', 'bdDay', 'dateStr', 'steps', 'distanceMeters', 'flaggedCount', 'maxSpeedKmh', 'updatedAt'])
+          && incoming().uid == uid
+          && incoming().bdDay is int && incoming().bdDay == bdDayNow()
+          && incoming().dateStr is string && incoming().dateStr.size() <= 10
+          && incoming().steps is int && incoming().steps >= 0 && incoming().steps <= 15000
+          && incoming().distanceMeters is int && incoming().distanceMeters >= 0 && incoming().distanceMeters <= 12000
+          && incoming().flaggedCount is int && incoming().flaggedCount >= 0
+          && incoming().maxSpeedKmh is number && incoming().maxSpeedKmh >= 0 && incoming().maxSpeedKmh <= 250
+          && incoming().updatedAt == request.time
+          && (resource == null || incoming().steps >= resource.data.get('steps', 0))
+          && getAfter(/databases/$(database)/documents/walking_users/$(uid)).data.get('isBlocked', false) == false
+          && getAfter(/databases/$(database)/documents/walking_users/$(uid)).data.todayBdDay == bdDayNow()
+          && getAfter(/databases/$(database)/documents/walking_users/$(uid)).data.todaySteps == incoming().steps;
+
+        allow delete: if false;
+      }
+    }
+
+    // ===== 10. XP WALLET & XP-TO-COIN CONVERSIONS (1,000 XP/day cap; 100,000 XP = 500 coins; admin approval) =====
+    match /xp_wallets/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid) && isVerified() && isOwner(uid) && userNotBanned(uid)
+        && incoming().keys().hasAll([
+          'uid', 'userName', 'userEmail', 'availableXp', 'totalEarnedXp',
+          'totalConvertedXp', 'pendingXp', 'todayBdDay', 'todayEarnedXp', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'userName', 'userEmail', 'availableXp', 'totalEarnedXp',
+          'totalConvertedXp', 'pendingXp', 'todayBdDay', 'todayEarnedXp', 'updatedAt'
+        ])
+        && incoming().uid == uid
+        && incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 80
+        && incoming().userEmail is string && incoming().userEmail.size() <= 160
+        && incoming().todayBdDay is int && incoming().todayBdDay == bdDayNow()
+        && incoming().todayEarnedXp is int && incoming().todayEarnedXp >= 0 && incoming().todayEarnedXp <= 1000
+        && incoming().availableXp is int && incoming().availableXp == incoming().todayEarnedXp
+        && incoming().totalEarnedXp is int && incoming().totalEarnedXp == incoming().todayEarnedXp
+        && incoming().totalConvertedXp is int && incoming().totalConvertedXp == 0
+        && incoming().pendingXp is int && incoming().pendingXp == 0
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid) && (
+        // Admin settlement for approve/reject of XP conversion requests
+        (
+          isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['availableXp', 'pendingXp', 'totalConvertedXp', 'updatedAt'])
+          && incoming().availableXp is int && incoming().availableXp >= 0
+          && incoming().pendingXp is int && incoming().pendingXp >= 0
+          && incoming().totalConvertedXp is int && incoming().totalConvertedXp >= 0
+          && incoming().updatedAt == request.time
+        )
+        || (
+          isVerified() && isOwner(uid) && userNotBanned(uid)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (
+            // Owner earns XP: strictly capped at 1,000 XP per BD day
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'userName', 'userEmail', 'availableXp', 'totalEarnedXp',
+                'todayBdDay', 'todayEarnedXp', 'updatedAt'
+              ])
+              && incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 80
+              && incoming().userEmail is string && incoming().userEmail.size() <= 160
+              && incoming().todayBdDay is int && incoming().todayBdDay == bdDayNow()
+              && incoming().todayEarnedXp is int && incoming().todayEarnedXp >= 0 && incoming().todayEarnedXp <= 1000
+              && incoming().availableXp is int && incoming().availableXp >= 0
+              && incoming().totalEarnedXp is int && incoming().totalEarnedXp >= 0
+              && (
+                (
+                  existing().get('todayBdDay', 0) == bdDayNow()
+                  && incoming().todayEarnedXp > existing().get('todayEarnedXp', 0)
+                  && incoming().availableXp == existing().get('availableXp', 0) + (incoming().todayEarnedXp - existing().get('todayEarnedXp', 0))
+                  && incoming().totalEarnedXp == existing().get('totalEarnedXp', 0) + (incoming().todayEarnedXp - existing().get('todayEarnedXp', 0))
+                )
+                || (
+                  existing().get('todayBdDay', 0) < bdDayNow()
+                  && incoming().todayEarnedXp > 0
+                  && incoming().availableXp == existing().get('availableXp', 0) + incoming().todayEarnedXp
+                  && incoming().totalEarnedXp == existing().get('totalEarnedXp', 0) + incoming().todayEarnedXp
+                )
+              )
+            )
+            // Owner requests conversion: locks whole multiples of 100,000 XP into pendingXp
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['availableXp', 'pendingXp', 'lastRequestId', 'updatedAt'])
+              && isValidId(incoming().lastRequestId)
+              && newDoc(/databases/$(database)/documents/xp_conversions/$(incoming().lastRequestId))
+              && getAfter(/databases/$(database)/documents/xp_conversions/$(incoming().lastRequestId)).data.xpAmount == incoming().pendingXp - existing().get('pendingXp', 0)
+              && incoming().availableXp is int && incoming().availableXp >= 0
+              && incoming().pendingXp is int && incoming().pendingXp > existing().get('pendingXp', 0)
+              && (incoming().pendingXp - existing().get('pendingXp', 0)) >= 100000
+              && (incoming().pendingXp - existing().get('pendingXp', 0)) % 100000 == 0
+              && incoming().availableXp == existing().get('availableXp', 0) - (incoming().pendingXp - existing().get('pendingXp', 0))
+            )
+          )
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    match /xp_conversions/{reqId} {
+      allow get: if isValidId(reqId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(reqId) && isVerified() && userNotBanned(request.auth.uid)
+        && incoming().keys().hasAll([
+          'uid', 'userName', 'userEmail', 'xpAmount', 'coinCents',
+          'status', 'adminNote', 'ledgerId', 'createdAt', 'reviewedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'userName', 'userEmail', 'xpAmount', 'coinCents',
+          'status', 'adminNote', 'ledgerId', 'createdAt', 'reviewedAt'
+        ])
+        && incoming().uid == request.auth.uid
+        && incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 80
+        && incoming().userEmail is string && incoming().userEmail.size() <= 160
+        && incoming().xpAmount is int && incoming().xpAmount >= 100000 && incoming().xpAmount % 100000 == 0
+        && incoming().coinCents is int && incoming().coinCents == (incoming().xpAmount / 100000) * 50000
+        && incoming().status == 'pending'
+        && incoming().adminNote is string && incoming().adminNote.size() <= 200
+        && incoming().ledgerId == null
+        && incoming().reviewedAt == null
+        && incoming().createdAt == request.time
+        && getAfter(/databases/$(database)/documents/xp_wallets/$(request.auth.uid)).data.get('lastRequestId', '') == reqId
+        && exists(/databases/$(database)/documents/xp_wallets/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/xp_wallets/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/xp_wallets/$(request.auth.uid)).data.pendingXp == get(/databases/$(database)/documents/xp_wallets/$(request.auth.uid)).data.get('pendingXp', 0) + incoming().xpAmount
+        && getAfter(/databases/$(database)/documents/xp_wallets/$(request.auth.uid)).data.availableXp == get(/databases/$(database)/documents/xp_wallets/$(request.auth.uid)).data.get('availableXp', 0) - incoming().xpAmount;
+
+      allow update: if isValidId(reqId) && isAdmin()
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().uid == existing().uid
+        && incoming().xpAmount == existing().xpAmount
+        && incoming().coinCents == existing().coinCents
+        && incoming().createdAt == existing().createdAt
+        && incoming().adminNote is string && incoming().adminNote.size() <= 200
+        && incoming().reviewedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'ledgerId', 'reviewedAt']);
+
+      allow delete: if false;
+    }
+
+  }
+}
