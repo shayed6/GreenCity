@@ -26,9 +26,27 @@ import {
 } from './firebase';
 import { computeTreeState } from './treeMath';
 import {
+  makeTvChannelId,
+  parseOfficialYoutubeEmbedUrl,
+  parseSafeHlsUrl,
+  parseTvStreamInput,
+  TV_CATALOG_DEFAULTS,
+  VERIFIED_TV_SEEDS,
+  type ParsedTvCsvRow,
+} from '../data/tvCatalog';
+import {
   REFERRAL_BONUS_CENTS,
   REFERRAL_THRESHOLD_CENTS,
   SCRATCH_CYCLE_CENTS,
+  TV_WATCH_DAILY_CLAIM_LIMIT,
+  TV_WATCH_INTERVAL_SECONDS,
+  TV_WATCH_REWARD_CENTS,
+  WALKING_DAILY_STEP_LIMIT,
+  WALKING_MILESTONE_REWARD_CENTS,
+  WALKING_MILESTONE_STEPS,
+  XP_CONVERT_REWARD_CENTS,
+  XP_CONVERT_STEP,
+  XP_DAILY_EARN_LIMIT,
   type AdminLedgerData,
   type AdminLedgerEntry,
   type AdminOverview,
@@ -44,15 +62,22 @@ import {
   type MonthlySharePreview,
   type MonthlySharePreviewRow,
   type MonthlyShareRecord,
+  type PlantationProject,
   type QuizQuestion,
+  type RealTreeProof,
   type RedemptionItem,
   type ReferralRecord,
   type TreeBonusLimits,
   type TreeItem,
   type TreeSpecies,
   type TvChannel,
+  type TvWatchSession,
   type UserProfile,
+  type WalkingDailyRecord,
+  type WalkingProfile,
   type WalletData,
+  type XpConversionRequest,
+  type XpWallet,
 } from '../types';
 
 const BD_OFFSET_MS = 6 * 60 * 60 * 1000;
@@ -503,15 +528,20 @@ export async function claimDailyCheckin(fbUser: FirebaseUser): Promise<{ reward:
       const u = userSnap.data();
       if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
 
-      const lastDay = Number(u.lastCheckinDay || 0);
+      const lastDay = Math.round(Number(u.lastCheckinDay || 0));
       if (lastDay >= bdDay) {
         throw new Error('আজকের চেক-ইন ইতিমধ্যেই সম্পন্ন হয়েছে। কাল আসুন।');
       }
 
       const delta = 25; // strictly 0.25 coin enforced by Firestore Rules
-      const nextCoinCents = Number(u.coinCents || 0) + delta;
-      const nextTotalEarned = Number(u.totalEarnedCents || 0) + delta;
-      const nextStreak = lastDay === bdDay - 1 ? Number(u.checkinStreak || 0) + 1 : 1;
+      const currentCoinCents = Math.round(Number(u.coinCents || 0));
+      const currentTotalEarned = Math.round(Number(u.totalEarnedCents || 0));
+      const currentStreak = Math.round(Number(u.checkinStreak || 0));
+      const quizCorrectTotal = Math.round(Number(u.quizCorrectTotal || 0));
+      const safeName = String(u.name || 'Green Member').trim().slice(0, 80) || 'Green Member';
+      const nextCoinCents = currentCoinCents + delta;
+      const nextTotalEarned = currentTotalEarned + delta;
+      const nextStreak = lastDay === bdDay - 1 ? currentStreak + 1 : 1;
 
       tx.update(userRef, {
         coinCents: nextCoinCents,
@@ -530,7 +560,7 @@ export async function claimDailyCheckin(fbUser: FirebaseUser): Promise<{ reward:
         amountCents: delta,
         balanceAfterCents: nextCoinCents,
         bdDay,
-        isTest: settings.testAdsEnabled,
+        isTest: Boolean(settings.testAdsEnabled),
         refType: 'checkin',
         refId: todayStr,
         note: 'ডেইলি চেক-ইন পুরস্কার (০.২৫ কয়েন)',
@@ -539,9 +569,9 @@ export async function claimDailyCheckin(fbUser: FirebaseUser): Promise<{ reward:
 
       tx.set(doc(db, 'leaderboard', uid), {
         uid,
-        name: String(u.name || 'Green Member'),
+        name: safeName,
         coinCents: nextCoinCents,
-        quizCorrectTotal: Number(u.quizCorrectTotal || 0),
+        quizCorrectTotal,
         updatedAt: serverTimestamp(),
       });
 
@@ -574,16 +604,18 @@ export async function claimDailyScratch(
       const u = userSnap.data();
       if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
 
-      const lastScratchDay = Number(u.lastScratchDay || 0);
+      const lastScratchDay = Math.round(Number(u.lastScratchDay || 0));
       if (lastScratchDay >= bdDay) {
         throw new Error('কাল আসুন');
       }
 
-      const scratchIndexBefore = Number(u.scratchIndex || 0) % 10;
+      const scratchIndexBefore = Math.round(Number(u.scratchIndex || 0)) % 10;
       const delta = SCRATCH_CYCLE_CENTS[scratchIndexBefore];
       const nextIndex = (scratchIndexBefore + 1) % 10;
-      const nextCoinCents = Number(u.coinCents || 0) + delta;
-      const nextTotalEarned = Number(u.totalEarnedCents || 0) + delta;
+      const nextCoinCents = Math.round(Number(u.coinCents || 0)) + delta;
+      const nextTotalEarned = Math.round(Number(u.totalEarnedCents || 0)) + delta;
+      const quizCorrectTotal = Math.round(Number(u.quizCorrectTotal || 0));
+      const safeName = String(u.name || 'Green Member').trim().slice(0, 80) || 'Green Member';
 
       tx.update(userRef, {
         coinCents: nextCoinCents,
@@ -604,7 +636,7 @@ export async function claimDailyScratch(
         bdDay,
         scratchIndexBefore,
         adCompleted: true,
-        isTest: settings.testAdsEnabled,
+        isTest: Boolean(settings.testAdsEnabled),
         refType: 'scratch',
         refId: todayStr,
         note: `লাকি স্ক্র্যাচ পুরস্কার (ধাপ ${scratchIndexBefore + 1}/১০${settings.testAdsEnabled ? ' • টেস্ট' : ''})`,
@@ -613,9 +645,9 @@ export async function claimDailyScratch(
 
       tx.set(doc(db, 'leaderboard', uid), {
         uid,
-        name: String(u.name || 'Green Member'),
+        name: safeName,
         coinCents: nextCoinCents,
-        quizCorrectTotal: Number(u.quizCorrectTotal || 0),
+        quizCorrectTotal,
         updatedAt: serverTimestamp(),
       });
 
@@ -715,9 +747,10 @@ export async function submitQuizAnswer(
       });
 
       if (isCorrect) {
-        const nextCoinCents = Number(u.coinCents || 0) + rewardCents;
-        const nextTotalEarned = Number(u.totalEarnedCents || 0) + rewardCents;
-        const nextQuizTotal = Number(u.quizCorrectTotal || 0) + 1;
+        const nextCoinCents = Math.round(Number(u.coinCents || 0)) + rewardCents;
+        const nextTotalEarned = Math.round(Number(u.totalEarnedCents || 0)) + rewardCents;
+        const nextQuizTotal = Math.round(Number(u.quizCorrectTotal || 0)) + 1;
+        const safeName = String(u.name || 'Green Member').trim().slice(0, 80) || 'Green Member';
 
         tx.update(userRef, {
           coinCents: nextCoinCents,
@@ -734,7 +767,7 @@ export async function submitQuizAnswer(
           amountCents: rewardCents,
           balanceAfterCents: nextCoinCents,
           bdDay,
-          isTest: settings.testAdsEnabled,
+          isTest: Boolean(settings.testAdsEnabled),
           refType: 'quiz',
           refId: questionId,
           note: 'সঠিক কুইজ উত্তর পুরস্কার (০.৫০ কয়েন)',
@@ -743,7 +776,7 @@ export async function submitQuizAnswer(
 
         tx.set(doc(db, 'leaderboard', uid), {
           uid,
-          name: String(u.name || 'Green Member'),
+          name: safeName,
           coinCents: nextCoinCents,
           quizCorrectTotal: nextQuizTotal,
           updatedAt: serverTimestamp(),
@@ -1363,23 +1396,190 @@ export async function loadDonationOrgs(): Promise<DonationOrg[]> {
   }
 }
 
-export async function loadTvChannels(): Promise<TvChannel[]> {
+function mapTvDoc(id: string, d: DocumentData): TvChannel {
+  const rawEmbed = typeof d.youtubeEmbedUrl === 'string' ? d.youtubeEmbedUrl : '';
+  const parsedYt = rawEmbed ? parseOfficialYoutubeEmbedUrl(rawEmbed) : null;
+  const legacySafe = !parsedYt ? isSafeYoutubeEmbed(rawEmbed) : null;
+  const embedUrl = parsedYt ? parsedYt.embedUrl : legacySafe;
+  const rawHls = typeof d.streamUrl === 'string' ? d.streamUrl : '';
+  const streamUrl = rawHls ? parseSafeHlsUrl(rawHls) : null;
+  const streamType: 'youtube' | 'hls' = streamUrl && !embedUrl ? 'hls' : (d.streamType === 'hls' && streamUrl ? 'hls' : 'youtube');
+  const channelId = typeof d.channelId === 'string' && d.channelId.startsWith('UC')
+    ? d.channelId
+    : parsedYt?.channelId || null;
+  const hasValidMedia = Boolean(embedUrl || streamUrl);
+  const verified = hasValidMedia && d.verified !== false;
+  const isEnabled = d.isEnabled !== false;
+
+  return {
+    id,
+    title: String(d.title || ''),
+    category: String(d.category || 'অন্যান্য'),
+    emoji: String(d.emoji || '📺'),
+    streamType,
+    youtubeEmbedUrl: embedUrl,
+    streamUrl,
+    channelId,
+    isLive: Boolean(d.isLive ?? hasValidMedia),
+    isEnabled,
+    verified,
+    sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : 999,
+  };
+}
+
+async function fetchMergedTvChannels(): Promise<TvChannel[]> {
   const db = requireDb();
+  const merged = new Map<string, TvChannel>();
+  for (const def of TV_CATALOG_DEFAULTS) {
+    merged.set(def.id, { ...def });
+  }
   try {
     const snap = await getDocs(collection(db, 'tv_channels'));
-    return snap.docs.map((ds) => {
+    snap.forEach((ds) => {
       const d = ds.data();
-      return {
-        id: ds.id,
-        title: String(d.title || ''),
-        category: String(d.category || ''),
-        emoji: String(d.emoji || '🌿'),
-        youtubeEmbedUrl: isSafeYoutubeEmbed(d.youtubeEmbedUrl),
-        isLive: Boolean(d.isLive),
-      };
+      if (ds.id.startsWith('tp_') || d.docType === 'tree_project' || d.docType === 'tree_real_proof') {
+        return;
+      }
+      merged.set(ds.id, mapTvDoc(ds.id, d));
     });
   } catch {
-    return [];
+    // If offline or rules blocked, fall back gracefully to catalog defaults (verified only for users)
+  }
+  return Array.from(merged.values()).sort((a, b) => {
+    const orderDiff = (a.sortOrder ?? 999) - (b.sortOrder ?? 999);
+    if (orderDiff !== 0) return orderDiff;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+export async function loadTvChannels(): Promise<TvChannel[]> {
+  const all = await fetchMergedTvChannels();
+  // Strictly hide unverified or disabled channels from regular users
+  return all.filter((c) => Boolean(c.youtubeEmbedUrl || c.streamUrl) && c.verified !== false && c.isEnabled !== false);
+}
+
+export async function adminListTvChannels(): Promise<TvChannel[]> {
+  return fetchMergedTvChannels();
+}
+
+export async function adminSaveTvChannel(
+  id: string | null,
+  input: {
+    title: string;
+    category: string;
+    emoji: string;
+    youtubeUrl: string;
+    isEnabled: boolean;
+  }
+): Promise<string> {
+  const db = requireDb();
+  const title = input.title.trim().slice(0, 80);
+  if (!title) throw new Error('চ্যানেলের নাম লিখুন।');
+  const rawUrl = input.youtubeUrl.trim();
+  let streamType: 'youtube' | 'hls' = 'youtube';
+  let youtubeEmbedUrl: string | null = null;
+  let streamUrl: string | null = null;
+  let channelId: string | null = null;
+  if (rawUrl) {
+    const parsed = parseTvStreamInput(rawUrl);
+    if (!parsed) {
+      throw new Error('বৈধ অফিসিয়াল YouTube লিংক অথবা HTTPS .m3u8 IPTV লিংক দিন।');
+    }
+    streamType = parsed.streamType;
+    youtubeEmbedUrl = parsed.youtubeEmbedUrl;
+    streamUrl = parsed.streamUrl;
+    channelId = parsed.channelId;
+  }
+  const hasValidMedia = Boolean(youtubeEmbedUrl || streamUrl);
+  const channelDocId = id && !id.startsWith('tp_') ? id : makeTvChannelId(title);
+  const existingDefault = TV_CATALOG_DEFAULTS.find((c) => c.id === channelDocId);
+  try {
+    await setDoc(doc(db, 'tv_channels', channelDocId), {
+      docType: 'tv_channel',
+      title,
+      category: input.category.trim() || 'অন্যান্য',
+      emoji: input.emoji.trim().slice(0, 8) || '📺',
+      streamType,
+      youtubeEmbedUrl,
+      streamUrl,
+      channelId,
+      isLive: hasValidMedia,
+      isEnabled: Boolean(input.isEnabled),
+      verified: hasValidMedia,
+      sortOrder: existingDefault?.sortOrder ?? 500,
+      updatedAt: serverTimestamp(),
+    });
+    return channelDocId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tv_channels/${channelDocId}`);
+  }
+}
+
+export async function adminDeleteTvChannel(channelId: string): Promise<void> {
+  const db = requireDb();
+  if (!channelId || channelId.startsWith('tp_')) throw new Error('অবৈধ চ্যানেল আইডি।');
+  try {
+    await deleteDoc(doc(db, 'tv_channels', channelId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `tv_channels/${channelId}`);
+  }
+}
+
+export async function adminBulkImportTvChannels(rows: ParsedTvCsvRow[]): Promise<number> {
+  const db = requireDb();
+  if (rows.length === 0) return 0;
+  const batch = writeBatch(db);
+  for (const r of rows.slice(0, 120)) {
+    const existingDefault = TV_CATALOG_DEFAULTS.find((c) => c.id === r.id);
+    batch.set(doc(db, 'tv_channels', r.id), {
+      docType: 'tv_channel',
+      title: r.title,
+      category: r.category,
+      emoji: r.emoji,
+      streamType: r.streamType,
+      youtubeEmbedUrl: r.youtubeEmbedUrl,
+      streamUrl: r.streamUrl,
+      channelId: r.channelId,
+      isLive: true,
+      isEnabled: r.isEnabled,
+      verified: true,
+      sortOrder: existingDefault?.sortOrder ?? 500,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+    return Math.min(rows.length, 120);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'tv_channels/bulk_import');
+  }
+}
+
+export async function adminSeedVerifiedTvChannels(): Promise<number> {
+  const db = requireDb();
+  const batch = writeBatch(db);
+  for (const c of VERIFIED_TV_SEEDS) {
+    batch.set(doc(db, 'tv_channels', c.id), {
+      docType: 'tv_channel',
+      title: c.title,
+      category: c.category,
+      emoji: c.emoji,
+      streamType: c.streamType || (c.streamUrl ? 'hls' : 'youtube'),
+      youtubeEmbedUrl: c.youtubeEmbedUrl,
+      streamUrl: c.streamUrl || null,
+      channelId: c.channelId || null,
+      isLive: true,
+      isEnabled: true,
+      verified: true,
+      sortOrder: c.sortOrder ?? 100,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+    return VERIFIED_TV_SEEDS.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'tv_channels/seed_verified');
   }
 }
 
@@ -2219,5 +2419,984 @@ export async function adminSeedDefaults(): Promise<void> {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'seed_defaults');
+  }
+}
+
+// ===== WALKINGHUB (Daily totals only — zero GPS route/location persistence) =====
+
+function mapWalkingProfileDoc(uid: string, d: DocumentData): WalkingProfile {
+  return {
+    uid: String(d.uid || uid),
+    userName: String(d.userName || 'Green Member'),
+    userEmail: String(d.userEmail || ''),
+    totalSteps: Math.round(Number(d.totalSteps || 0)),
+    claimedMilestones: Math.round(Number(d.claimedMilestones || 0)),
+    todayBdDay: Math.round(Number(d.todayBdDay || 0)),
+    todaySteps: Math.round(Number(d.todaySteps || 0)),
+    todayDistanceMeters: Math.round(Number(d.todayDistanceMeters || 0)),
+    todayFlaggedCount: Math.round(Number(d.todayFlaggedCount || 0)),
+    maxSpeedKmh: Math.round(Number(d.maxSpeedKmh || 0) * 10) / 10,
+    isSuspicious: Boolean(d.isSuspicious),
+    isBlocked: Boolean(d.isBlocked),
+    lastSyncedAt: tsToIso(d.lastSyncedAt),
+    updatedAt: tsToIso(d.updatedAt),
+  };
+}
+
+export async function loadWalkingData(uid: string): Promise<{
+  profile: WalkingProfile | null;
+  dailyHistory: WalkingDailyRecord[];
+  bdDay: number;
+  dateStr: string;
+}> {
+  const db = requireDb();
+  const bdDay = bdDayNow();
+  const dateStr = bdDateString(bdDay);
+
+  try {
+    const [profSnap, dailySnap] = await Promise.all([
+      getDoc(doc(db, 'walking_users', uid)),
+      getDocs(query(collection(db, 'walking_users', uid, 'daily'), orderBy('bdDay', 'desc'), limit(14))),
+    ]);
+
+    const profile = profSnap.exists() ? mapWalkingProfileDoc(uid, profSnap.data()) : null;
+    const dailyHistory: WalkingDailyRecord[] = dailySnap.docs.map((ds) => {
+      const d = ds.data();
+      return {
+        id: ds.id,
+        bdDay: Math.round(Number(d.bdDay || 0)),
+        dateStr: String(d.dateStr || ''),
+        steps: Math.round(Number(d.steps || 0)),
+        distanceMeters: Math.round(Number(d.distanceMeters || 0)),
+        flaggedCount: Math.round(Number(d.flaggedCount || 0)),
+        maxSpeedKmh: Math.round(Number(d.maxSpeedKmh || 0) * 10) / 10,
+        updatedAt: tsToIso(d.updatedAt),
+      };
+    });
+
+    return { profile, dailyHistory, bdDay, dateStr };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `walking_users/${uid}`);
+  }
+}
+
+export async function syncWalkingSteps(
+  fbUser: FirebaseUser,
+  input: {
+    deltaSteps: number;
+    deltaDistanceMeters: number;
+    deltaFlaggedCount: number;
+    peakSpeedKmh: number;
+  }
+): Promise<WalkingProfile> {
+  const db = requireDb();
+  const uid = fbUser.uid;
+  const bdDay = bdDayNow();
+  const dateStr = bdDateString(bdDay);
+  const deltaSteps = Math.max(0, Math.round(Number(input.deltaSteps || 0)));
+  const deltaDist = Math.max(0, Math.round(Number(input.deltaDistanceMeters || 0)));
+  const deltaFlags = Math.max(0, Math.round(Number(input.deltaFlaggedCount || 0)));
+  const peakSpeed = Math.min(250, Math.max(0, Math.round(Number(input.peakSpeedKmh || 0) * 10) / 10));
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', uid);
+      const walkRef = doc(db, 'walking_users', uid);
+      const dailyRef = doc(db, 'walking_users', uid, 'daily', String(bdDay));
+
+      const [userSnap, walkSnap, dailySnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(walkRef),
+        tx.get(dailyRef),
+      ]);
+
+      if (!userSnap.exists()) throw new Error('ব্যবহারকারীর প্রোফাইল পাওয়া যায়নি।');
+      const u = userSnap.data();
+      if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+
+      const existing = walkSnap.exists() ? walkSnap.data() : null;
+      if (existing?.isBlocked) {
+        throw new Error('আপনার Walkinghub অ্যাকাউন্টটি অ্যাডমিন ব্লক করেছেন।');
+      }
+
+      const prevBdDay = existing ? Math.round(Number(existing.todayBdDay || 0)) : 0;
+      const isSameDay = prevBdDay === bdDay;
+      const prevTodaySteps = isSameDay ? Math.round(Number(existing?.todaySteps || 0)) : 0;
+      const prevTodayDist = isSameDay ? Math.round(Number(existing?.todayDistanceMeters || 0)) : 0;
+      const prevTodayFlags = isSameDay ? Math.round(Number(existing?.todayFlaggedCount || 0)) : 0;
+      const prevMaxSpeed = isSameDay ? Number(existing?.maxSpeedKmh || 0) : 0;
+      const prevTotalSteps = existing ? Math.round(Number(existing.totalSteps || 0)) : 0;
+      const claimedMilestones = existing ? Math.round(Number(existing.claimedMilestones || 0)) : 0;
+
+      const nextTodaySteps = Math.min(WALKING_DAILY_STEP_LIMIT, prevTodaySteps + deltaSteps);
+      const acceptedStepDelta = nextTodaySteps - prevTodaySteps;
+      const nextTodayDist = Math.min(12000, prevTodayDist + (acceptedStepDelta > 0 ? Math.min(deltaDist, Math.ceil(acceptedStepDelta * 0.75) + 5) : 0));
+      const nextTodayFlags = prevTodayFlags + deltaFlags;
+      const nextMaxSpeed = Math.min(250, Math.max(prevMaxSpeed, peakSpeed));
+      const nextTotalSteps = prevTotalSteps + acceptedStepDelta;
+      const isSuspicious = Boolean(existing?.isSuspicious) || nextTodayFlags >= 5 || nextMaxSpeed >= 12;
+
+      const userName = String(u.name || fbUser.displayName || 'Green Member').trim().slice(0, 80) || 'Green Member';
+      const userEmail = String(u.email || fbUser.email || '').trim().slice(0, 160);
+
+      tx.set(walkRef, {
+        uid,
+        userName,
+        userEmail,
+        totalSteps: nextTotalSteps,
+        claimedMilestones,
+        todayBdDay: bdDay,
+        todaySteps: nextTodaySteps,
+        todayDistanceMeters: nextTodayDist,
+        todayFlaggedCount: nextTodayFlags,
+        maxSpeedKmh: nextMaxSpeed,
+        isSuspicious,
+        isBlocked: false,
+        lastSyncedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const dailyPrevSteps = dailySnap.exists() ? Math.round(Number(dailySnap.data().steps || 0)) : 0;
+      tx.set(dailyRef, {
+        uid,
+        bdDay,
+        dateStr,
+        steps: Math.max(dailyPrevSteps, nextTodaySteps),
+        distanceMeters: nextTodayDist,
+        flaggedCount: nextTodayFlags,
+        maxSpeedKmh: nextMaxSpeed,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        uid,
+        userName,
+        userEmail,
+        totalSteps: nextTotalSteps,
+        claimedMilestones,
+        todayBdDay: bdDay,
+        todaySteps: nextTodaySteps,
+        todayDistanceMeters: nextTodayDist,
+        todayFlaggedCount: nextTodayFlags,
+        maxSpeedKmh: nextMaxSpeed,
+        isSuspicious,
+        isBlocked: false,
+        lastSyncedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `walking_users/${uid}`);
+  }
+}
+
+export async function claimWalkingMilestone(
+  fbUser: FirebaseUser
+): Promise<{ milestone: number; reward: number; totalSteps: number; claimedMilestones: number }> {
+  const db = requireDb();
+  const uid = fbUser.uid;
+  const settings = await loadAppSettingsRaw();
+  const bdDay = bdDayNow();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', uid);
+      const walkRef = doc(db, 'walking_users', uid);
+
+      const [userSnap, walkSnap] = await Promise.all([tx.get(userRef), tx.get(walkRef)]);
+      if (!userSnap.exists()) throw new Error('ব্যবহারকারীর প্রোফাইল পাওয়া যায়নি।');
+      if (!walkSnap.exists()) throw new Error('এখনো কোনো স্টেপ জমা হয়নি।');
+
+      const u = userSnap.data();
+      const w = walkSnap.data();
+      if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+      if (w.isBlocked) throw new Error('আপনার Walkinghub অ্যাকাউন্টটি অ্যাডমিন ব্লক করেছেন।');
+
+      const totalSteps = Math.round(Number(w.totalSteps || 0));
+      const claimed = Math.round(Number(w.claimedMilestones || 0));
+      const nextMilestone = claimed + 1;
+      const neededSteps = nextMilestone * WALKING_MILESTONE_STEPS;
+
+      if (totalSteps < neededSteps) {
+        throw new Error(`পরবর্তী ৫০ কয়েনের জন্য আরও ${(neededSteps - totalSteps).toLocaleString('bn-BD')} স্টেপ প্রয়োজন।`);
+      }
+
+      const ledgerId = `walk_m${nextMilestone}`;
+      const rewardCents = WALKING_MILESTONE_REWARD_CENTS;
+      const nextCoinCents = Math.round(Number(u.coinCents || 0)) + rewardCents;
+      const nextTotalEarned = Math.round(Number(u.totalEarnedCents || 0)) + rewardCents;
+      const quizCorrectTotal = Math.round(Number(u.quizCorrectTotal || 0));
+      const safeName = String(u.name || 'Green Member').trim().slice(0, 80) || 'Green Member';
+
+      tx.update(walkRef, {
+        claimedMilestones: nextMilestone,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(userRef, {
+        coinCents: nextCoinCents,
+        totalEarnedCents: nextTotalEarned,
+        lastLedgerId: ledgerId,
+        lastLedgerDeltaCents: rewardCents,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'users', uid, 'ledger', ledgerId), {
+        uid,
+        entryType: 'walking_reward',
+        amountCents: rewardCents,
+        balanceAfterCents: nextCoinCents,
+        bdDay,
+        isTest: Boolean(settings.testAdsEnabled),
+        refType: 'walking',
+        refId: `m${nextMilestone}`,
+        note: `Walkinghub মাইলস্টোন #${nextMilestone} (${(neededSteps).toLocaleString('bn-BD')} স্টেপ • ৫০ কয়েন)`,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'leaderboard', uid), {
+        uid,
+        name: safeName,
+        coinCents: nextCoinCents,
+        quizCorrectTotal,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        milestone: nextMilestone,
+        reward: centsToNum(rewardCents),
+        totalSteps,
+        claimedMilestones: nextMilestone,
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `walking_users/${uid}`);
+  }
+}
+
+export async function adminListWalkingUsers(): Promise<WalkingProfile[]> {
+  const db = requireDb();
+  try {
+    const snap = await getDocs(query(collection(db, 'walking_users'), limit(200)));
+    return snap.docs
+      .map((ds) => mapWalkingProfileDoc(ds.id, ds.data()))
+      .sort((a, b) => {
+        if (a.isSuspicious !== b.isSuspicious) return a.isSuspicious ? -1 : 1;
+        if (a.todayFlaggedCount !== b.todayFlaggedCount) return b.todayFlaggedCount - a.todayFlaggedCount;
+        return b.totalSteps - a.totalSteps;
+      });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'walking_users');
+  }
+}
+
+export async function adminToggleWalkingBlock(
+  uid: string,
+  isBlocked: boolean,
+  clearSuspicious = false
+): Promise<void> {
+  const db = requireDb();
+  try {
+    let isSuspicious = false;
+    if (!clearSuspicious) {
+      const snap = await getDoc(doc(db, 'walking_users', uid));
+      isSuspicious = snap.exists() ? Boolean(snap.data().isSuspicious) : false;
+    }
+    await updateDoc(doc(db, 'walking_users', uid), {
+      isBlocked,
+      isSuspicious,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `walking_users/${uid}`);
+  }
+}
+
+// ===== TREE PLANTATION PROJECTS & REAL-TREE PROOF METADATA (uses existing admin-only collection; zero rules change) =====
+export async function loadTreeHubMeta(): Promise<{
+  projects: PlantationProject[];
+  proofs: Record<string, RealTreeProof>;
+}> {
+  const db = requireDb();
+  try {
+    const snap = await getDocs(collection(db, 'tv_channels'));
+    const projects: PlantationProject[] = [];
+    const proofs: Record<string, RealTreeProof> = {};
+
+    snap.forEach((ds) => {
+      const d = ds.data();
+      if (d.docType === 'tree_project' || ds.id.startsWith('tp_proj_')) {
+        projects.push({
+          id: ds.id,
+          title: String(d.title || ''),
+          region: String(d.region || ''),
+          countryCode: String(d.countryCode || 'BD'),
+          speciesId: String(d.speciesId || ''),
+          speciesName: String(d.speciesName || ''),
+          description: String(d.description || ''),
+          imageUrl: safeHttpsUrl(d.imageUrl),
+          lat: Number.isFinite(Number(d.lat)) ? Number(d.lat) : 23.8103,
+          lng: Number.isFinite(Number(d.lng)) ? Number(d.lng) : 90.4125,
+          isActive: d.isActive !== false,
+        });
+      } else if (d.docType === 'tree_real_proof' || ds.id.startsWith('tp_proof_')) {
+        const treeId = String(d.treeId || ds.id.replace(/^tp_proof_/, ''));
+        if (treeId) {
+          proofs[treeId] = {
+            treeId,
+            realPlantedDate: typeof d.realPlantedDate === 'string' && d.realPlantedDate ? d.realPlantedDate : null,
+            photoUrl: safeHttpsUrl(d.photoUrl),
+          };
+        }
+      }
+    });
+
+    projects.sort((a, b) => a.title.localeCompare(b.title));
+    return { projects, proofs };
+  } catch {
+    return { projects: [], proofs: {} };
+  }
+}
+
+export async function adminSaveTreeProject(
+  id: string | null,
+  input: {
+    title: string;
+    region: string;
+    countryCode: string;
+    speciesId: string;
+    speciesName: string;
+    description: string;
+    imageUrl: string | null;
+    lat: number;
+    lng: number;
+    isActive: boolean;
+  }
+): Promise<string> {
+  const db = requireDb();
+  const title = input.title.trim().slice(0, 80);
+  const region = input.region.trim().slice(0, 60);
+  if (!title || !region) throw new Error('প্রকল্পের নাম ও এলাকা লিখুন।');
+  const imageUrl = input.imageUrl ? safeHttpsUrl(input.imageUrl) : null;
+  if (input.imageUrl && !imageUrl) throw new Error('শুধু https:// ছবির URL ব্যবহার করুন।');
+  const lat = Number(input.lat);
+  const lng = Number(input.lng);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw new Error('সঠিক অক্ষাংশ ও দ্রাঘিমাংশ দিন।');
+  }
+  const projectId = id && id.startsWith('tp_proj_') ? id : `tp_proj_${generateId('p')}`;
+  try {
+    await setDoc(doc(db, 'tv_channels', projectId), {
+      docType: 'tree_project',
+      title,
+      region,
+      countryCode: (input.countryCode || 'BD').trim().toUpperCase().slice(0, 4),
+      speciesId: input.speciesId.trim().slice(0, 80),
+      speciesName: input.speciesName.trim().slice(0, 60),
+      description: input.description.trim().slice(0, 240),
+      imageUrl,
+      lat: Math.round(lat * 10000) / 10000,
+      lng: Math.round(lng * 10000) / 10000,
+      isActive: Boolean(input.isActive),
+      updatedAt: serverTimestamp(),
+    });
+    return projectId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tv_channels/${projectId}`);
+  }
+}
+
+export async function adminDeleteTreeProject(projectId: string): Promise<void> {
+  const db = requireDb();
+  if (!projectId.startsWith('tp_proj_')) throw new Error('অবৈধ প্রকল্প আইডি।');
+  try {
+    await deleteDoc(doc(db, 'tv_channels', projectId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `tv_channels/${projectId}`);
+  }
+}
+
+export async function adminSaveRealTreeProof(
+  treeId: string,
+  input: { realPlantedDate: string | null; photoUrl: string | null }
+): Promise<void> {
+  const db = requireDb();
+  const cleanPhoto = input.photoUrl ? safeHttpsUrl(input.photoUrl) : null;
+  if (input.photoUrl && !cleanPhoto) throw new Error('শুধু https:// ছবির URL ব্যবহার করুন।');
+  const cleanDate = input.realPlantedDate && /^\d{4}-\d{2}-\d{2}$/.test(input.realPlantedDate.trim())
+    ? input.realPlantedDate.trim()
+    : null;
+  const proofDocId = `tp_proof_${treeId}`;
+  try {
+    await setDoc(doc(db, 'tv_channels', proofDocId), {
+      docType: 'tree_real_proof',
+      treeId,
+      realPlantedDate: cleanDate,
+      photoUrl: cleanPhoto,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tv_channels/${proofDocId}`);
+  }
+}
+
+// ===== XP WALLET & XP-TO-COIN CONVERSIONS (1,000 XP/day cap; 100,000 XP = 500 coins) =====
+function mapXpWalletDoc(uid: string, d: DocumentData): XpWallet {
+  const today = bdDayNow();
+  const storedDay = Number(d.todayBdDay || 0);
+  return {
+    uid,
+    userName: String(d.userName || 'Green Member'),
+    userEmail: String(d.userEmail || ''),
+    availableXp: Math.max(0, Math.round(Number(d.availableXp || 0))),
+    totalEarnedXp: Math.max(0, Math.round(Number(d.totalEarnedXp || 0))),
+    totalConvertedXp: Math.max(0, Math.round(Number(d.totalConvertedXp || 0))),
+    pendingXp: Math.max(0, Math.round(Number(d.pendingXp || 0))),
+    todayBdDay: storedDay,
+    todayEarnedXp: storedDay === today ? Math.max(0, Math.round(Number(d.todayEarnedXp || 0))) : 0,
+    updatedAt: tsToIso(d.updatedAt),
+  };
+}
+
+function mapXpConversionDoc(id: string, d: DocumentData): XpConversionRequest {
+  const coinCents = Math.max(0, Math.round(Number(d.coinCents || 0)));
+  return {
+    id,
+    uid: String(d.uid || ''),
+    userName: String(d.userName || 'Green Member'),
+    userEmail: String(d.userEmail || ''),
+    xpAmount: Math.max(0, Math.round(Number(d.xpAmount || 0))),
+    coinCents,
+    coins: centsToNum(coinCents),
+    status: (d.status === 'approved' || d.status === 'rejected' ? d.status : 'pending'),
+    adminNote: String(d.adminNote || ''),
+    ledgerId: typeof d.ledgerId === 'string' && d.ledgerId ? d.ledgerId : null,
+    createdAt: tsToIso(d.createdAt),
+    reviewedAt: d.reviewedAt ? tsToIso(d.reviewedAt) : null,
+  };
+}
+
+export async function loadXpWalletAndHistory(uid: string): Promise<{
+  wallet: XpWallet;
+  requests: XpConversionRequest[];
+}> {
+  const db = requireDb();
+  const today = bdDayNow();
+  const emptyWallet: XpWallet = {
+    uid,
+    userName: '',
+    userEmail: '',
+    availableXp: 0,
+    totalEarnedXp: 0,
+    totalConvertedXp: 0,
+    pendingXp: 0,
+    todayBdDay: today,
+    todayEarnedXp: 0,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    const [wSnap, reqSnap] = await Promise.all([
+      getDoc(doc(db, 'xp_wallets', uid)),
+      getDocs(query(collection(db, 'xp_conversions'), where('uid', '==', uid))),
+    ]);
+    const wallet = wSnap.exists() ? mapXpWalletDoc(uid, wSnap.data()) : emptyWallet;
+    const requests = reqSnap.docs
+      .map((ds) => mapXpConversionDoc(ds.id, ds.data()))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { wallet, requests };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `xp_wallets/${uid}`);
+  }
+}
+
+export async function earnXpInWallet(
+  fbUser: FirebaseUser,
+  rawDeltaXp: number,
+  userName: string,
+  userEmail: string
+): Promise<{ addedXp: number; capped: boolean; todayEarnedXp: number; availableXp: number }> {
+  const db = requireDb();
+  const requested = Math.max(0, Math.round(rawDeltaXp));
+  if (requested <= 0) {
+    return { addedXp: 0, capped: false, todayEarnedXp: 0, availableXp: 0 };
+  }
+  const uid = fbUser.uid;
+  const bdDay = bdDayNow();
+  const safeName = (userName || fbUser.displayName || 'Green Member').trim().slice(0, 80) || 'Green Member';
+  const safeEmail = (userEmail || fbUser.email || '').trim().slice(0, 160);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'xp_wallets', uid);
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        const addedXp = Math.min(requested, XP_DAILY_EARN_LIMIT);
+        tx.set(ref, {
+          uid,
+          userName: safeName,
+          userEmail: safeEmail,
+          availableXp: addedXp,
+          totalEarnedXp: addedXp,
+          totalConvertedXp: 0,
+          pendingXp: 0,
+          todayBdDay: bdDay,
+          todayEarnedXp: addedXp,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          addedXp,
+          capped: addedXp < requested,
+          todayEarnedXp: addedXp,
+          availableXp: addedXp,
+        };
+      }
+
+      const d = snap.data();
+      const prevDay = Number(d.todayBdDay || 0);
+      const prevTodayEarned = prevDay === bdDay ? Math.max(0, Math.round(Number(d.todayEarnedXp || 0))) : 0;
+      const remaining = Math.max(0, XP_DAILY_EARN_LIMIT - prevTodayEarned);
+      const addedXp = Math.min(requested, remaining);
+      const prevAvail = Math.max(0, Math.round(Number(d.availableXp || 0)));
+      const prevTotal = Math.max(0, Math.round(Number(d.totalEarnedXp || 0)));
+
+      if (addedXp <= 0) {
+        return {
+          addedXp: 0,
+          capped: true,
+          todayEarnedXp: prevTodayEarned,
+          availableXp: prevAvail,
+        };
+      }
+
+      const nextToday = prevTodayEarned + addedXp;
+      const nextAvail = prevAvail + addedXp;
+      const nextTotal = prevTotal + addedXp;
+
+      tx.update(ref, {
+        userName: safeName,
+        userEmail: safeEmail,
+        availableXp: nextAvail,
+        totalEarnedXp: nextTotal,
+        todayBdDay: bdDay,
+        todayEarnedXp: nextToday,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        addedXp,
+        capped: addedXp < requested,
+        todayEarnedXp: nextToday,
+        availableXp: nextAvail,
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `xp_wallets/${uid}`);
+  }
+}
+
+export async function requestXpConversion(
+  fbUser: FirebaseUser,
+  userName: string,
+  userEmail: string
+): Promise<{ reqId: string; xpAmount: number; coins: number; remainingXp: number }> {
+  const db = requireDb();
+  const uid = fbUser.uid;
+  if (!fbUser.emailVerified) {
+    throw new Error('কনভার্ট করতে আগে আপনার ইমেইল ভেরিফাই করুন।');
+  }
+  const safeName = (userName || fbUser.displayName || 'Green Member').trim().slice(0, 80) || 'Green Member';
+  const safeEmail = (userEmail || fbUser.email || '').trim().slice(0, 160);
+  const reqId = generateId('xpc');
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const walletRef = doc(db, 'xp_wallets', uid);
+      const wSnap = await tx.get(walletRef);
+      if (!wSnap.exists()) {
+        throw new Error(`কনভার্ট করতে কমপক্ষে ${XP_CONVERT_STEP.toLocaleString('bn-BD')} XP প্রয়োজন।`);
+      }
+      const w = wSnap.data();
+      const avail = Math.max(0, Math.round(Number(w.availableXp || 0)));
+      const steps = Math.floor(avail / XP_CONVERT_STEP);
+      if (steps < 1) {
+        throw new Error(`কমপক্ষে ${XP_CONVERT_STEP.toLocaleString('bn-BD')} XP হলে তবেই কনভার্ট করতে পারবেন।`);
+      }
+      const xpAmount = steps * XP_CONVERT_STEP;
+      const coinCents = steps * XP_CONVERT_REWARD_CENTS;
+      const prevPending = Math.max(0, Math.round(Number(w.pendingXp || 0)));
+      const remainingXp = avail - xpAmount;
+
+      tx.update(walletRef, {
+        availableXp: remainingXp,
+        pendingXp: prevPending + xpAmount,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'xp_conversions', reqId), {
+        uid,
+        userName: safeName,
+        userEmail: safeEmail,
+        xpAmount,
+        coinCents,
+        status: 'pending',
+        adminNote: '',
+        ledgerId: null,
+        createdAt: serverTimestamp(),
+        reviewedAt: null,
+      });
+
+      return {
+        reqId,
+        xpAmount,
+        coins: centsToNum(coinCents),
+        remainingXp,
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `xp_conversions/${reqId}`);
+  }
+}
+
+export async function adminListXpConversions(): Promise<XpConversionRequest[]> {
+  const db = requireDb();
+  try {
+    const snap = await getDocs(collection(db, 'xp_conversions'));
+    return snap.docs
+      .map((ds) => mapXpConversionDoc(ds.id, ds.data()))
+      .sort((a, b) => {
+        if (a.status !== b.status) {
+          if (a.status === 'pending') return -1;
+          if (b.status === 'pending') return 1;
+        }
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'xp_conversions');
+  }
+}
+
+export async function adminReviewXpConversion(
+  reqId: string,
+  decision: 'approved' | 'rejected',
+  adminNote = ''
+): Promise<{ coinCents: number; xpAmount: number }> {
+  const db = requireDb();
+  const cleanNote = adminNote.trim().slice(0, 200);
+  const bdDay = bdDayNow();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, 'xp_conversions', reqId);
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) throw new Error('অনুরোধটি পাওয়া যায়নি।');
+      const r = reqSnap.data();
+      if (r.status !== 'pending') {
+        throw new Error('এই অনুরোধটি আগেই প্রক্রিয়া করা হয়েছে।');
+      }
+
+      const uid = String(r.uid || '');
+      const xpAmount = Math.max(0, Math.round(Number(r.xpAmount || 0)));
+      const coinCents = Math.max(0, Math.round(Number(r.coinCents || 0)));
+
+      const walletRef = doc(db, 'xp_wallets', uid);
+      const wSnap = await tx.get(walletRef);
+      if (!wSnap.exists()) throw new Error('ইউজারের XP ওয়ালেট পাওয়া যায়নি।');
+      const w = wSnap.data();
+      const prevPending = Math.max(0, Math.round(Number(w.pendingXp || 0)));
+      const prevAvail = Math.max(0, Math.round(Number(w.availableXp || 0)));
+      const prevConverted = Math.max(0, Math.round(Number(w.totalConvertedXp || 0)));
+      const nextPending = Math.max(0, prevPending - xpAmount);
+
+      if (decision === 'rejected') {
+        tx.update(walletRef, {
+          pendingXp: nextPending,
+          availableXp: prevAvail + xpAmount,
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(reqRef, {
+          status: 'rejected',
+          adminNote: cleanNote || 'অনুরোধ বাতিল করা হয়েছে; XP ফেরত দেওয়া হলো।',
+          ledgerId: null,
+          reviewedAt: serverTimestamp(),
+        });
+        return { coinCents: 0, xpAmount };
+      }
+
+      // Approved: atomically settle XP wallet, credit user coin balance, write immutable coin ledger, sync leaderboard
+      const userRef = doc(db, 'users', uid);
+      const uSnap = await tx.get(userRef);
+      if (!uSnap.exists()) throw new Error('ইউজারের প্রোফাইল পাওয়া যায়নি।');
+      const u = uSnap.data();
+      const prevCoin = Math.round(Number(u.coinCents || 0));
+      const prevEarned = Math.round(Number(u.totalEarnedCents || 0));
+      const nextCoin = prevCoin + coinCents;
+      const nextEarned = prevEarned + coinCents;
+      const ledgerId = `xpconv_${reqId}`;
+
+      tx.update(walletRef, {
+        pendingXp: nextPending,
+        totalConvertedXp: prevConverted + xpAmount,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(userRef, {
+        coinCents: nextCoin,
+        totalEarnedCents: nextEarned,
+        lastLedgerId: ledgerId,
+        lastLedgerDeltaCents: coinCents,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'users', uid, 'ledger', ledgerId), {
+        uid,
+        entryType: 'xp_convert',
+        amountCents: coinCents,
+        balanceAfterCents: nextCoin,
+        bdDay,
+        isTest: false,
+        refType: 'xp_conversion',
+        refId: reqId,
+        note: `XP কনভার্ট অনুমোদিত (${xpAmount.toLocaleString('en-US')} XP → ${centsToNum(coinCents)} কয়েন)`,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'leaderboard', uid), {
+        uid,
+        name: String(u.name || r.userName || 'Green Member').trim().slice(0, 80) || 'Green Member',
+        coinCents: nextCoin,
+        quizCorrectTotal: Math.max(0, Math.round(Number(u.quizCorrectTotal || 0))),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(reqRef, {
+        status: 'approved',
+        adminNote: cleanNote || 'অনুমোদিত',
+        ledgerId,
+        reviewedAt: serverTimestamp(),
+      });
+
+      return { coinCents, xpAmount };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `xp_conversions/${reqId}`);
+  }
+}
+
+// ===== LIVE TV WATCH REWARD (1 coin per 20 real minutes; server request.time verified; max 72/day) =====
+function mapTvWatchSessionDoc(uid: string, d: DocumentData): TvWatchSession {
+  const today = bdDayNow();
+  const storedDay = Number(d.todayBdDay || 0);
+  const startedMs = d.sessionStartedAt instanceof Timestamp
+    ? d.sessionStartedAt.toMillis()
+    : Date.parse(tsToIso(d.sessionStartedAt)) || Date.now();
+  const lastClaimMs = d.lastClaimedAt instanceof Timestamp
+    ? d.lastClaimedAt.toMillis()
+    : d.lastClaimedAt
+      ? Date.parse(tsToIso(d.lastClaimedAt)) || null
+      : null;
+  const updatedMs = d.updatedAt instanceof Timestamp
+    ? d.updatedAt.toMillis()
+    : Date.parse(tsToIso(d.updatedAt)) || Date.now();
+
+  return {
+    uid,
+    channelId: String(d.channelId || 'tv_default'),
+    sessionStartedAtMs: startedMs,
+    lastClaimedAtMs: lastClaimMs,
+    claimedCount: Math.max(0, Math.round(Number(d.claimedCount || 0))),
+    todayBdDay: storedDay,
+    todayClaimedCount: storedDay === today ? Math.max(0, Math.round(Number(d.todayClaimedCount || 0))) : 0,
+    updatedAtMs: updatedMs,
+  };
+}
+
+function safeTvChannelId(channelId: string): string {
+  const cleaned = channelId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  return cleaned || 'tv_live';
+}
+
+export class TvWatchRulesMissingError extends Error {
+  constructor() {
+    super('লাইভ টিভি কয়েন টাইমার চালু করতে Firebase Console (greencity-b0670) → Firestore Database → Rules-এ আপডেট করা firestore.rules ফাইলটি পেস্ট করে Publish করুন।');
+    this.name = 'TvWatchRulesMissingError';
+  }
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  return code === 'permission-denied';
+}
+
+export async function loadTvWatchSession(uid: string): Promise<TvWatchSession | null> {
+  const db = requireDb();
+  try {
+    const snap = await getDoc(doc(db, 'tv_watch_sessions', uid));
+    if (!snap.exists()) return null;
+    return mapTvWatchSessionDoc(uid, snap.data());
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      throw new TvWatchRulesMissingError();
+    }
+    handleFirestoreError(err, OperationType.GET, `tv_watch_sessions/${uid}`);
+  }
+}
+
+export async function ensureTvWatchSession(
+  fbUser: FirebaseUser,
+  channelId: string
+): Promise<TvWatchSession> {
+  const db = requireDb();
+  const uid = fbUser.uid;
+  const safeCh = safeTvChannelId(channelId);
+  const bdDay = bdDayNow();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'tv_watch_sessions', uid);
+      const snap = await tx.get(ref);
+      if (snap.exists()) {
+        // Keep active session intact so switching channels or refreshing never loses progress
+        return mapTvWatchSessionDoc(uid, snap.data());
+      }
+      tx.set(ref, {
+        uid,
+        channelId: safeCh,
+        sessionStartedAt: serverTimestamp(),
+        lastClaimedAt: null,
+        claimedCount: 0,
+        todayBdDay: bdDay,
+        todayClaimedCount: 0,
+        updatedAt: serverTimestamp(),
+      });
+      const nowMs = Date.now();
+      return {
+        uid,
+        channelId: safeCh,
+        sessionStartedAtMs: nowMs,
+        lastClaimedAtMs: null,
+        claimedCount: 0,
+        todayBdDay: bdDay,
+        todayClaimedCount: 0,
+        updatedAtMs: nowMs,
+      };
+    });
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      throw new TvWatchRulesMissingError();
+    }
+    handleFirestoreError(err, OperationType.WRITE, `tv_watch_sessions/${uid}`);
+  }
+}
+
+export async function claimTvWatchReward(
+  fbUser: FirebaseUser,
+  channelId: string
+): Promise<{ coinCents: number; session: TvWatchSession }> {
+  const db = requireDb();
+  const uid = fbUser.uid;
+  if (!fbUser.emailVerified) {
+    throw new Error('কয়েন সংগ্রহ করতে আগে আপনার ইমেইল ভেরিফাই করুন।');
+  }
+  const settings = await loadAppSettingsRaw();
+  const safeCh = safeTvChannelId(channelId);
+  const bdDay = bdDayNow();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const sessionRef = doc(db, 'tv_watch_sessions', uid);
+      const userRef = doc(db, 'users', uid);
+      const [sessionSnap, userSnap] = await Promise.all([tx.get(sessionRef), tx.get(userRef)]);
+
+      if (!userSnap.exists()) throw new Error('প্রোফাইল পাওয়া যায়নি।');
+      if (!sessionSnap.exists()) throw new Error('আগে লাইভ টিভি সেশন শুরু করুন।');
+
+      const u = userSnap.data();
+      if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+
+      const s = sessionSnap.data();
+      const startedMs = s.sessionStartedAt instanceof Timestamp
+        ? s.sessionStartedAt.toMillis()
+        : Date.parse(tsToIso(s.sessionStartedAt)) || Date.now();
+      const elapsedSec = Math.floor((Date.now() - startedMs) / 1000);
+      if (elapsedSec < TV_WATCH_INTERVAL_SECONDS) {
+        const remainSec = TV_WATCH_INTERVAL_SECONDS - Math.max(0, elapsedSec);
+        const mins = Math.floor(remainSec / 60);
+        const secs = remainSec % 60;
+        throw new Error(`আরও ${mins} মিনিট ${secs} সেকেন্ড অপেক্ষা করুন।`);
+      }
+
+      const prevDay = Number(s.todayBdDay || 0);
+      const prevTodayClaimed = prevDay === bdDay ? Math.max(0, Math.round(Number(s.todayClaimedCount || 0))) : 0;
+      if (prevTodayClaimed >= TV_WATCH_DAILY_CLAIM_LIMIT) {
+        throw new Error(`আজকের সর্বোচ্চ ${TV_WATCH_DAILY_CLAIM_LIMIT} কয়েন সংগ্রহ সম্পন্ন হয়েছে।`);
+      }
+
+      const nextClaimedCount = Math.max(0, Math.round(Number(s.claimedCount || 0))) + 1;
+      const nextTodayClaimed = prevTodayClaimed + 1;
+      const rewardCents = TV_WATCH_REWARD_CENTS; // strictly 100 cents = 1 coin
+      const ledgerId = `tv_w${nextClaimedCount}`;
+      const refId = `w${nextClaimedCount}`;
+
+      const nextCoinCents = Math.round(Number(u.coinCents || 0)) + rewardCents;
+      const nextTotalEarned = Math.round(Number(u.totalEarnedCents || 0)) + rewardCents;
+      const safeName = String(u.name || 'Green Member').trim().slice(0, 80) || 'Green Member';
+
+      tx.update(sessionRef, {
+        uid,
+        channelId: safeCh,
+        sessionStartedAt: serverTimestamp(),
+        lastClaimedAt: serverTimestamp(),
+        claimedCount: nextClaimedCount,
+        todayBdDay: bdDay,
+        todayClaimedCount: nextTodayClaimed,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(userRef, {
+        coinCents: nextCoinCents,
+        totalEarnedCents: nextTotalEarned,
+        lastLedgerId: ledgerId,
+        lastLedgerDeltaCents: rewardCents,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'users', uid, 'ledger', ledgerId), {
+        uid,
+        entryType: 'tv_watch_reward',
+        amountCents: rewardCents,
+        balanceAfterCents: nextCoinCents,
+        bdDay,
+        isTest: Boolean(settings.testAdsEnabled),
+        refType: 'tv_watch',
+        refId,
+        note: `লাইভ টিভি ২০ মিনিট দেখার পুরস্কার (#${nextClaimedCount} — ১ কয়েন)`,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'leaderboard', uid), {
+        uid,
+        name: safeName,
+        coinCents: nextCoinCents,
+        quizCorrectTotal: Math.max(0, Math.round(Number(u.quizCorrectTotal || 0))),
+        updatedAt: serverTimestamp(),
+      });
+
+      const nowMs = Date.now();
+      return {
+        coinCents: rewardCents,
+        session: {
+          uid,
+          channelId: safeCh,
+          sessionStartedAtMs: nowMs,
+          lastClaimedAtMs: nowMs,
+          claimedCount: nextClaimedCount,
+          todayBdDay: bdDay,
+          todayClaimedCount: nextTodayClaimed,
+          updatedAtMs: nowMs,
+        },
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tv_watch_sessions/${uid}`);
   }
 }

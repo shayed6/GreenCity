@@ -107,8 +107,8 @@ export function IronOnboarding({
             <span>
               {t(
                 selectedLang,
-                'IronMind-এর XP সম্পূর্ণ আলাদা এবং এটি কখনো GreenCity কয়েনে রূপান্তরিত হয় না।',
-                'IronMind XP is strictly separate and never converts into GreenCity coins.'
+                'দিনে সর্বোচ্চ ১,০০০ XP অর্জন করা যায় এবং প্রতি ১,০০,০০০ XP = ৫০০ GreenCity কয়েনে কনভার্ট করা যাবে (অ্যাডমিন অনুমোদনের পর)।',
+                'Earn up to 1,000 XP/day. Every 100,000 XP converts to 500 GreenCity coins after admin approval.'
               )}
             </span>
           </div>
@@ -223,7 +223,7 @@ export function IronHomeTab({ bundle, lang, goTab }: SharedProps) {
           </div>
           <div className="im-xp-row">
             <span><b>{profile.xp} XP</b> ({t(lang, 'পরবর্তী লেভেল', 'Next level')}: {prog.current}/{prog.required})</span>
-            <small>{t(lang, 'কয়েনে বদলাবে না', 'Separate from coins')}</small>
+            <small>{t(lang, '১,০০,০০০ XP = ৫০০ কয়েন', '100k XP = 500 coins')}</small>
           </div>
           <div className="progress progress-animated im-hero-progress">
             <i style={{ width: `${Math.round(prog.ratio * 100)}%` }} />

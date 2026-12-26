@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import lessonsRaw from '../../data/ironmindLessons.json';
+import { XpConvertCard } from '../../components/XpConvertCard';
 import {
   calculateHabitStreak,
   getLevelProgress,
@@ -288,20 +289,44 @@ export function IronAnalyticsTab({ bundle, lang }: { bundle: IronBundle; lang: I
 }
 
 /* ==================== REWARDS & BADGES ==================== */
-export function IronRewardsTab({ bundle, lang }: { bundle: IronBundle; lang: IronLang }) {
+export function IronRewardsTab({
+  bundle,
+  lang,
+  uid,
+  userName,
+  userEmail,
+  notify,
+  xpRefreshSeq = 0,
+}: {
+  bundle: IronBundle;
+  lang: IronLang;
+  uid: string;
+  userName: string;
+  userEmail: string;
+  notify: (s: string) => void;
+  xpRefreshSeq?: number;
+}) {
   const { profile } = bundle;
   const tier = getTierForLevel(profile.level);
   const prog = getLevelProgress(profile.xp);
 
   return (
     <div className="im-stack">
+      <XpConvertCard
+        uid={uid}
+        userName={userName}
+        userEmail={userEmail}
+        notify={notify}
+        refreshTrigger={xpRefreshSeq}
+      />
+
       <section className="mission-highlight">
         <div>
-          <span className="eyebrow" style={{ color: '#c8f2d4' }}>IRONMIND XP • NOT GREENCITY COINS</span>
+          <span className="eyebrow" style={{ color: '#c8f2d4' }}>IRONMIND LEVEL &amp; XP</span>
           <h2>{t(lang, tier.nameBn, tier.nameEn)} • Level {profile.level}</h2>
           <p>{profile.xp} XP • {prog.current}/{prog.required} XP {t(lang, 'পরবর্তী লেভেলে', 'to next level')}</p>
           <div className="progress progress-animated"><i style={{ width: `${Math.round(prog.ratio * 100)}%` }} /></div>
-          <small>{t(lang, 'এই XP শুধুই ব্যক্তিগত শৃঙ্খলা ট্র্যাকের জন্য; GreenCity কয়েনে বদলানো হয় না।', 'Purely personal discipline XP — never converts to GreenCity coins.')}</small>
+          <small>{t(lang, 'প্রতি ১,০০,০০০ XP = ৫০০ GreenCity কয়েন (দিনে সর্বোচ্চ ১,০০০ XP অর্জন, অ্যাডমিন অনুমোদনের পর কয়েন যোগ হয়)।', 'Every 100,000 XP converts to 500 GreenCity coins after admin approval (max 1,000 XP/day).')}</small>
         </div>
         <IronBadgeArtwork tier={tier} size={86} />
       </section>
@@ -366,7 +391,7 @@ export function IronTermsTab({ lang }: { lang: IronLang }) {
       <h3><FileText size={17} style={{ verticalAlign: 'middle', marginRight: 6 }} /> {t(lang, 'ব্যবহারের শর্তাবলি', 'Terms of Use')}</h3>
       <p>{t(lang, 'IronMind একটি ব্যক্তিগত আত্মউন্নয়ন ও শৃঙ্খলা সহায়ক টুল। এটি চিকিৎসা, মানসিক স্বাস্থ্যসেবা বা পেশাদার পরামর্শের বিকল্প নয়।', 'IronMind is a personal self-discipline and productivity tool. It is not medical or psychological advice.')}</p>
       <ul>
-        <li>{t(lang, 'IronMind-এর XP, লেভেল এবং ব্যাজ শুধুমাত্র ব্যক্তিগত অনুপ্রেরণার জন্য—এগুলো কোনোভাবেই GreenCity কয়েন বা টাকায় রূপান্তরযোগ্য নয়।', 'IronMind XP, levels, and badges are strictly motivational and cannot be exchanged for GreenCity coins or cash.')}</li>
+        <li>{t(lang, 'দিনে সর্বোচ্চ ১,০০০ XP অর্জন করা যায়। প্রতি ১,০০,০০০ XP পূর্ণ হলে ৫০০ GreenCity কয়েনে কনভার্টের অনুরোধ করা যাবে; অ্যাডমিন অনুমোদনের পর কয়েন যোগ হবে, বাতিল হলে XP ফেরত দেওয়া হবে।', 'Up to 1,000 XP can be earned per day. Every full 100,000 XP can be requested for conversion to 500 GreenCity coins; coins are credited upon admin approval and XP is refunded if rejected.')}</li>
         <li>{t(lang, 'নামাজের সময় NOAA অ্যাস্ট্রোনমিক্যাল সূত্র অনুযায়ী হিসাব করা হয়; স্থানীয় মসজিদ বা ইসলামিক ফাউন্ডেশনের সাথে সামান্য পার্থক্য থাকতে পারে।', 'Prayer times are calculated via astronomical formulas; slight local variations may apply.')}</li>
         <li>{t(lang, 'ওয়েব ব্রাউজারের সীমাবদ্ধতার কারণে বন্ধ অ্যাপে অ্যালার্ম বা নেটিভ বায়োমেট্রিক লক এখানে কার্যকর নয়।', 'Due to standard web browser constraints, closed-app alarms and native biometric locks are not provided.')}</li>
       </ul>

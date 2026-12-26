@@ -21,6 +21,9 @@ import {
   UserRound,
 } from 'lucide-react';
 import type { UserProfile } from '../types';
+import { getFirebaseAuth } from '../lib/firebase';
+import { earnXpInWallet } from '../lib/firestore';
+import { XpConvertCard } from '../components/XpConvertCard';
 import {
   IronActionsTab,
   IronHomeTab,
@@ -96,6 +99,7 @@ export function IronMindHub({ user, notify }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<IronTab>('home');
+  const [xpRefreshSeq, setXpRefreshSeq] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -129,40 +133,65 @@ export function IronMindHub({ user, notify }: Props) {
     [bundle, notify, user.firebaseUid]
   );
 
+  const syncXpDelta = useCallback(
+    async (xpDelta: number): Promise<number> => {
+      if (xpDelta <= 0) return 0;
+      const fbUser = getFirebaseAuth()?.currentUser;
+      if (!fbUser) return xpDelta;
+      try {
+        const res = await earnXpInWallet(fbUser, xpDelta, user.name, user.email);
+        setXpRefreshSeq((n) => n + 1);
+        if (res.capped) {
+          notify(
+            res.addedXp > 0
+              ? `দৈনিক ১,০০০ XP সীমার কারণে আজ +${res.addedXp} XP যোগ হয়েছে।`
+              : 'আজকের সর্বোচ্চ ১,০০০ XP সীমা পূর্ণ হয়েছে। আগামীকাল আবার XP অর্জন করতে পারবেন।'
+          );
+        }
+        return res.addedXp;
+      } catch {
+        return 0;
+      }
+    },
+    [notify, user.email, user.name]
+  );
+
   const handleUpdateWorkspace = useCallback(
     async (nextWs: IronWorkspaceDoc, xpDelta = 0, toastMsg?: string) => {
       if (!bundle) return;
-      const nextProfile = xpDelta > 0 ? applyXpAndBadges(bundle.profile, xpDelta) : bundle.profile;
-      setBundle({ ...bundle, workspace: nextWs, profile: nextProfile });
       try {
+        const appliedXp = xpDelta > 0 ? await syncXpDelta(xpDelta) : 0;
+        const nextProfile = appliedXp > 0 ? applyXpAndBadges(bundle.profile, appliedXp) : bundle.profile;
+        setBundle({ ...bundle, workspace: nextWs, profile: nextProfile });
         await Promise.all([
           saveIronWorkspace(user.firebaseUid, nextWs),
-          xpDelta > 0 ? saveIronProfile(user.firebaseUid, nextProfile) : Promise.resolve(),
+          appliedXp > 0 ? saveIronProfile(user.firebaseUid, nextProfile) : Promise.resolve(),
         ]);
-        if (toastMsg) notify(toastMsg);
+        if (toastMsg && (xpDelta <= 0 || appliedXp > 0)) notify(toastMsg);
       } catch (e) {
         notify(e instanceof Error ? e.message : 'সংরক্ষণ ব্যর্থ হয়েছে');
       }
     },
-    [bundle, notify, user.firebaseUid]
+    [bundle, notify, syncXpDelta, user.firebaseUid]
   );
 
   const handleUpdateJournal = useCallback(
     async (nextJournal: IronJournalDoc, xpDelta = 0, toastMsg?: string) => {
       if (!bundle) return;
-      const nextProfile = xpDelta > 0 ? applyXpAndBadges(bundle.profile, xpDelta) : bundle.profile;
-      setBundle({ ...bundle, journal: nextJournal, profile: nextProfile });
       try {
+        const appliedXp = xpDelta > 0 ? await syncXpDelta(xpDelta) : 0;
+        const nextProfile = appliedXp > 0 ? applyXpAndBadges(bundle.profile, appliedXp) : bundle.profile;
+        setBundle({ ...bundle, journal: nextJournal, profile: nextProfile });
         await Promise.all([
           saveIronJournal(user.firebaseUid, nextJournal),
-          xpDelta > 0 ? saveIronProfile(user.firebaseUid, nextProfile) : Promise.resolve(),
+          appliedXp > 0 ? saveIronProfile(user.firebaseUid, nextProfile) : Promise.resolve(),
         ]);
-        if (toastMsg) notify(toastMsg);
+        if (toastMsg && (xpDelta <= 0 || appliedXp > 0)) notify(toastMsg);
       } catch (e) {
         notify(e instanceof Error ? e.message : 'সংরক্ষণ ব্যর্থ হয়েছে');
       }
     },
-    [bundle, notify, user.firebaseUid]
+    [bundle, notify, syncXpDelta, user.firebaseUid]
   );
 
   if (loading) {
@@ -242,8 +271,30 @@ export function IronMindHub({ user, notify }: Props) {
       {tab === 'learning' && <IronLearningTab bundle={bundle} lang={lang} onUpdateWorkspace={handleUpdateWorkspace} />}
       {tab === 'affirmations' && <IronAffirmationsTab bundle={bundle} lang={lang} onUpdateProfile={handleUpdateProfile} />}
       {tab === 'analytics' && <IronAnalyticsTab bundle={bundle} lang={lang} />}
-      {tab === 'rewards' && <IronRewardsTab bundle={bundle} lang={lang} />}
-      {tab === 'profile' && <IronProfileTab bundle={bundle} lang={lang} goTab={setTab} onUpdateProfile={handleUpdateProfile} />}
+      {tab === 'rewards' && (
+        <IronRewardsTab
+          bundle={bundle}
+          lang={lang}
+          uid={user.firebaseUid}
+          userName={user.name}
+          userEmail={user.email}
+          notify={notify}
+          xpRefreshSeq={xpRefreshSeq}
+        />
+      )}
+      {tab === 'profile' && (
+        <div className="im-stack">
+          <XpConvertCard
+            uid={user.firebaseUid}
+            userName={user.name}
+            userEmail={user.email}
+            notify={notify}
+            refreshTrigger={xpRefreshSeq}
+            compact
+          />
+          <IronProfileTab bundle={bundle} lang={lang} goTab={setTab} onUpdateProfile={handleUpdateProfile} />
+        </div>
+      )}
       {tab === 'settings' && <IronSettingsTab bundle={bundle} lang={lang} goTab={setTab} onUpdateProfile={handleUpdateProfile} />}
       {tab === 'privacy' && <IronPrivacyTab lang={lang} />}
       {tab === 'terms' && <IronTermsTab lang={lang} />}

@@ -3,6 +3,7 @@ export type Page =
   | 'quiz'
   | 'scratch'
   | 'trees'
+  | 'walkinghub'
   | 'wallet'
   | 'tv'
   | 'leaderboard'
@@ -11,6 +12,87 @@ export type Page =
   | 'ironmind'
   | 'profile'
   | 'admin';
+
+export const WALKING_STEP_METERS = 0.75;
+export const WALKING_MAX_SPEED_KMH = 8;
+export const WALKING_DAILY_STEP_LIMIT = 15000;
+export const WALKING_MILESTONE_STEPS = 50000;
+export const WALKING_MILESTONE_REWARD_CENTS = 5000; // 50 coins
+
+export const XP_DAILY_EARN_LIMIT = 1000;
+export const XP_CONVERT_STEP = 100000; // 1,00,000 XP
+export const XP_CONVERT_REWARD_CENTS = 50000; // 500 coins
+
+export const TV_WATCH_INTERVAL_SECONDS = 1200; // 20 minutes
+export const TV_WATCH_REWARD_CENTS = 100; // 1 coin
+export const TV_WATCH_DAILY_CLAIM_LIMIT = 72; // max 20-min windows in 24 hours
+
+export interface TvWatchSession {
+  uid: string;
+  channelId: string;
+  sessionStartedAtMs: number;
+  lastClaimedAtMs: number | null;
+  claimedCount: number;
+  todayBdDay: number;
+  todayClaimedCount: number;
+  updatedAtMs: number;
+}
+
+export interface XpWallet {
+  uid: string;
+  userName: string;
+  userEmail: string;
+  availableXp: number;
+  totalEarnedXp: number;
+  totalConvertedXp: number;
+  pendingXp: number;
+  todayBdDay: number;
+  todayEarnedXp: number;
+  updatedAt: string;
+}
+
+export interface XpConversionRequest {
+  id: string;
+  uid: string;
+  userName: string;
+  userEmail: string;
+  xpAmount: number;
+  coinCents: number;
+  coins: number;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string;
+  ledgerId: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+}
+
+export interface WalkingDailyRecord {
+  id: string;
+  bdDay: number;
+  dateStr: string;
+  steps: number;
+  distanceMeters: number;
+  flaggedCount: number;
+  maxSpeedKmh: number;
+  updatedAt: string;
+}
+
+export interface WalkingProfile {
+  uid: string;
+  userName: string;
+  userEmail: string;
+  totalSteps: number;
+  claimedMilestones: number;
+  todayBdDay: number;
+  todaySteps: number;
+  todayDistanceMeters: number;
+  todayFlaggedCount: number;
+  maxSpeedKmh: number;
+  isSuspicious: boolean;
+  isBlocked: boolean;
+  lastSyncedAt: string;
+  updatedAt: string;
+}
 
 export const SCRATCH_CYCLE_CENTS = [25, 50, 25, 100, 50, 200, 25, 100, 50, 500] as const;
 export const REFERRAL_THRESHOLD_CENTS = 500000; // 5,000 coins
@@ -156,6 +238,27 @@ export interface AdminTreeItem extends TreeItem {
   userEmail: string;
 }
 
+export interface PlantationProject {
+  id: string;
+  title: string;
+  region: string;
+  countryCode: string;
+  speciesId: string;
+  speciesName: string;
+  description: string;
+  imageUrl: string | null;
+  lat: number;
+  lng: number;
+  isActive: boolean;
+  isDefault?: boolean;
+}
+
+export interface RealTreeProof {
+  treeId: string;
+  realPlantedDate: string | null;
+  photoUrl: string | null;
+}
+
 export interface LedgerEntry {
   id: string;
   entryType: string;
@@ -275,8 +378,14 @@ export interface TvChannel {
   title: string;
   category: string;
   emoji: string;
+  streamType?: 'youtube' | 'hls';
   youtubeEmbedUrl: string | null;
+  streamUrl?: string | null;
+  channelId?: string | null;
   isLive: boolean;
+  isEnabled?: boolean;
+  verified?: boolean;
+  sortOrder?: number;
 }
 
 export interface LeaderEntry {

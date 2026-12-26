@@ -3,7 +3,7 @@ import {
   Leaf, LayoutDashboard, CircleHelp, Gift, TreePine, Wallet, Tv, Trophy,
   Target, UserRound, Menu, Bell, ChevronRight, Coins, Sprout,
   Play, CheckCircle2, ArrowUpRight, Copy, UserPlus,
-  Sparkles, CalendarCheck, Globe2, ShieldCheck, LogOut, X, ShieldAlert, Calculator, Share2
+  Sparkles, CalendarCheck, ShieldCheck, LogOut, X, ShieldAlert, Calculator, Share2, Footprints
 } from 'lucide-react';
 import {
   firebaseLogout,
@@ -25,13 +25,11 @@ import {
   loadDonationOrgs,
   loadLeaderboard,
   loadMyReferrals,
-  loadTvChannels,
   loadWalletData,
   requestRecharge,
   submitDonation,
   submitQuizAnswer,
 } from './lib/firestore';
-import { getPlatform } from './lib/platform';
 import { AuthGate, PENDING_REF_CODE_KEY } from './components/AuthGate';
 import { AdminPanel } from './components/AdminPanel';
 import { CarbonCalculator } from './components/CarbonCalculator';
@@ -39,6 +37,12 @@ import { TreePlantation } from './components/TreePlantation';
 import { TestAdModal } from './components/TestAdModal';
 import { AdBlockBanner } from './components/AdBlockBanner';
 import { AdBlockPopup } from './components/AdBlockPopup';
+import { CoinRain } from './components/CoinRain';
+import { ScratchCanvas } from './components/ScratchCanvas';
+import { Walkinghub } from './components/Walkinghub';
+import { XpConvertCard } from './components/XpConvertCard';
+import { LiveTvPage } from './components/LiveTvPage';
+import { formatBnCoin, splitBnCoin, useAnimatedCoinValue } from './components/AnimatedCoinBalance';
 import { checkAdBlocker, type AdGuardResult } from './lib/adBlockGuard';
 import { IronMindHub } from './ironmind/IronMindHub';
 import {
@@ -51,7 +55,6 @@ import {
   type Page,
   type QuizQuestion,
   type ReferralRecord,
-  type TvChannel,
   type UserProfile,
   type WalletData,
 } from './types';
@@ -61,6 +64,7 @@ const baseNav: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'quiz', label: 'কুইজ', icon: CircleHelp },
   { id: 'scratch', label: 'স্ক্র্যাচ', icon: Gift },
   { id: 'trees', label: 'গাছ লাগান', icon: TreePine },
+  { id: 'walkinghub', label: 'Walkinghub', icon: Footprints },
   { id: 'wallet', label: 'ওয়ালেট', icon: Wallet },
   { id: 'tv', label: 'লাইভ টিভি', icon: Tv },
   { id: 'leaderboard', label: 'লিডারবোর্ড', icon: Trophy },
@@ -95,10 +99,14 @@ function App() {
   const [page, setPage] = useState<Page>('home');
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState('');
-  const [tab, setTab] = useState('সব');
   const [adGuard, setAdGuard] = useState<AdGuardResult | null>(null);
   const [adGuardChecking, setAdGuardChecking] = useState(false);
   const [adPopupOpen, setAdPopupOpen] = useState(false);
+  const [coinBurst, setCoinBurst] = useState<{ seq: number; label: string }>({ seq: 0, label: '' });
+
+  const triggerCoinRain = useCallback((label = '') => {
+    setCoinBurst({ seq: Date.now(), label });
+  }, []);
 
   const notify = useCallback((s: string) => {
     setToast(s);
@@ -118,6 +126,15 @@ function App() {
     void testFirestoreConnection();
     void loadConfig();
   }, [loadConfig]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menu]);
 
   const verifyAdBlock = useCallback(async (quietIfOk = true): Promise<boolean> => {
     setAdGuardChecking(true);
@@ -207,7 +224,7 @@ function App() {
         await fbUser.getIdToken();
         await refreshMe(true);
       } catch (e) {
-        const msg = e instanceof Error ? e.message : 'Firestore-এর সাথে অ্যাকাউন্ট সিঙ্ক করা যায়নি।';
+        const msg = e instanceof Error ? e.message : 'অ্যাকাউন্টের তথ্য লোড করা যায়নি।';
         setUser(null);
         setSummary(null);
         setAuthSyncError(msg);
@@ -266,9 +283,9 @@ function App() {
     return (
       <div className="auth-shell">
         <div className="panel auth-loading">
-          <div className="brand-mark"><Leaf size={23} /></div>
-          <h3>অ্যাকাউন্ট যাচাই হচ্ছে…</h3>
-          <p className="muted">Firebase Authentication ও Firestore-এর সাথে তথ্য মেলানো হচ্ছে।</p>
+          <div className="brand-mark brand-mark-gold"><Leaf size={23} /></div>
+          <h3>অ্যাকাউন্ট খোলা হচ্ছে…</h3>
+          <p className="muted">আপনার তথ্য ও ব্যালেন্স প্রস্তুত করা হচ্ছে।</p>
         </div>
       </div>
     );
@@ -309,7 +326,8 @@ function App() {
     }
     try {
       const res = await claimDailyCheckin(requireCurrentFbUser());
-      notify(`চেক-ইন সম্পন্ন! +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
+      triggerCoinRain(`+${bn(res.reward)} কয়েন`);
+      notify(`চেক-ইন সম্পন্ন! +${bn(res.reward)} কয়েন যোগ হয়েছে`);
       await refreshMe();
     } catch (e) {
       notify(e instanceof Error ? e.message : 'চেক-ইন ব্যর্থ');
@@ -324,12 +342,18 @@ function App() {
         <div className="brand">
           <div className="brand-mark"><Leaf size={23} /></div>
           <div><b>GreenCity</b><small>GROW A GREENER FUTURE</small></div>
-          <button className="close-menu" onClick={() => setMenu(false)}><X /></button>
+          <button type="button" className="close-menu" aria-label="মেনু বন্ধ করুন" onClick={() => setMenu(false)}><X /></button>
         </div>
         <div className="side-label">মেনু</div>
-        <nav>
+        <nav aria-label="প্রধান মেনু">
           {nav.map((n) => (
-            <button key={n.id} onClick={() => go(n.id)} className={`nav-item ${page === n.id ? 'active' : ''}`}>
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => go(n.id)}
+              className={`nav-item ${page === n.id ? 'active' : ''}`}
+              aria-current={page === n.id ? 'page' : undefined}
+            >
               <n.icon size={19} />
               <span>{n.label}</span>
               {page === n.id && <i />}
@@ -354,14 +378,15 @@ function App() {
       <main className="main">
         <header className="topbar">
           <div className="top-left">
-            <button className="menu-btn" onClick={() => setMenu(true)}><Menu /></button>
+            <button type="button" className="menu-btn" aria-label="মেনু খুলুন" onClick={() => setMenu(true)}><Menu /></button>
             <div>
-              <span className="eyebrow">GREEN LIVING • FIREBASE SPARK</span>
+              <span className="eyebrow">খেলুন · শিখুন · গাছ লাগান</span>
               <h1>{nav.find((n) => n.id === page)?.label || 'হোম'}</h1>
             </div>
           </div>
           <div className="top-actions">
-            <button className="icon-btn" onClick={() => notify('নতুন নোটিফিকেশন নেই')}><Bell size={19} /><i /></button>
+            <TopbarCoinChip balance={user.coinBalance} pulseKey={coinBurst.seq} onOpenWallet={() => go('wallet')} />
+            <button className="icon-btn" onClick={() => notify('নতুন নোটিফিকেশন নেই')} aria-label="নোটিফিকেশন"><Bell size={19} /><i /></button>
             <div className="top-user"><div className="avatar small">{initial}</div><span>{user.name.split(' ')[0]}</span></div>
           </div>
         </header>
@@ -392,6 +417,7 @@ function App() {
               onVerifyAdBlock={verifyAdBlock}
               onCheck={handleCheckIn}
               go={go}
+              pulseKey={coinBurst.seq}
             />
           )}
           {page === 'quiz' && (
@@ -402,6 +428,7 @@ function App() {
               adGuard={adGuard}
               adGuardChecking={adGuardChecking}
               onVerifyAdBlock={verifyAdBlock}
+              onCoinEarn={triggerCoinRain}
             />
           )}
           {page === 'scratch' && (
@@ -415,6 +442,7 @@ function App() {
               adGuardChecking={adGuardChecking}
               onVerifyAdBlock={verifyAdBlock}
               onGuardResult={handleGuardResult}
+              onCoinEarn={triggerCoinRain}
             />
           )}
           {page === 'trees' && (
@@ -425,10 +453,29 @@ function App() {
               adGuard={adGuard}
               adGuardChecking={adGuardChecking}
               onVerifyAdBlock={verifyAdBlock}
+              onCoinEarn={triggerCoinRain}
+            />
+          )}
+          {page === 'walkinghub' && (
+            <Walkinghub
+              user={user}
+              notify={notify}
+              onRefreshMe={refreshMeVoid}
+              onCoinEarn={triggerCoinRain}
             />
           )}
           {page === 'wallet' && <WalletPage user={user} notify={notify} onRefreshMe={refreshMeVoid} />}
-          {page === 'tv' && <TV tab={tab} setTab={setTab} />}
+          {page === 'tv' && (
+            <LiveTvPage
+              user={user}
+              notify={notify}
+              onRefreshMe={refreshMeVoid}
+              onCoinEarn={triggerCoinRain}
+              adGuard={adGuard}
+              adGuardChecking={adGuardChecking}
+              onVerifyAdBlock={verifyAdBlock}
+            />
+          )}
           {page === 'leaderboard' && (
             <Leaderboard
               currentUserId={user.id}
@@ -445,18 +492,11 @@ function App() {
           {page === 'admin' && user.role === 'admin' && <AdminPanel adminUid={user.id} notify={notify} onRefreshMe={refreshMeVoid} onConfigUpdated={loadConfig} />}
         </div>
         <footer className="footer">
-          © 2026 GreenCity <span>•</span> Platform: {getPlatform()} <span>•</span> Grow a greener future
-          <span className="secure"><ShieldCheck size={13} /> Firestore Rules সুরক্ষিত লেজার</span>
+          © 2026 GreenCity <span>·</span> খেলুন, শিখুন, গাছ লাগান
+          <span className="secure"><ShieldCheck size={13} /> নিরাপদ ও যাচাইকৃত পুরস্কার</span>
         </footer>
       </main>
-      <nav className="mobile-nav">
-        {nav.slice(0, 5).map((n) => (
-          <button key={n.id} onClick={() => go(n.id)} className={page === n.id ? 'selected' : ''}>
-            <n.icon size={19} />
-            <small>{n.label}</small>
-          </button>
-        ))}
-      </nav>
+      <CoinRain trigger={coinBurst.seq} amountLabel={coinBurst.label} />
       <AdBlockPopup
         open={adPopupOpen && Boolean(adGuard?.blocked)}
         checking={adGuardChecking}
@@ -482,7 +522,7 @@ function PageHead({ tag, title, desc, action }: { tag: string; title: string; de
 }
 
 function Home({
-  user, summary, config, adGuard, adGuardChecking, onVerifyAdBlock, onCheck, go,
+  user, summary, config, adGuard, adGuardChecking, onVerifyAdBlock, onCheck, go, pulseKey,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
@@ -492,46 +532,68 @@ function Home({
   onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
   onCheck: () => void;
   go: (p: Page) => void;
+  pulseKey?: number;
 }) {
-  const coinParts = splitCoins(user.coinBalance);
+  const { display: animBalance, popping: heroPop } = useAnimatedCoinValue(user.coinBalance, pulseKey || 0);
+  const coinParts = splitBnCoin(animBalance);
   const checked = Boolean(summary?.checkedInToday);
   const adBlocked = Boolean(adGuard?.blocked);
   const refPct = Math.min(100, Math.round((user.totalEarnedCents / REFERRAL_THRESHOLD_CENTS) * 100));
   return (
     <>
-      <section className="hero">
-        <div className="hero-copy">
-          <div className="pill"><Sparkles size={13} /> আজকের সবুজ লক্ষ্য</div>
-          <h2>প্রতিদিনের ছোট কাজেই<br /><em>বদলে যাবে পৃথিবী।</em></h2>
-          <p>কুইজ খেলুন, স্ক্র্যাচ কার্ড খুলুন, গাছ লাগান—আর অর্জন করুন Firestore-যাচাইকৃত GreenCity কয়েন।</p>
-          <div className="hero-buttons">
-            <button className="btn-white" onClick={() => go('trees')}>গাছ লাগান <ArrowUpRight size={16} /></button>
-            <button className="btn-glass" onClick={() => go('missions')}>মিশন দেখুন</button>
+      <section className="hero-dashboard-grid">
+        <div className="home-coin-hero">
+          <div className="coin-hero-glow" aria-hidden="true" />
+          <div className="coin-hero-top">
+            <span className="coin-hero-label"><Coins size={16} /> মোট কয়েন ব্যালেন্স</span>
+            <span className="coin-hero-today">আজ +{bn(summary?.todayEarned || 0)}</span>
           </div>
-          <div className="hero-meta">
-            <span><span className="live-dot" /> Firebase Spark সক্রিয়</span>
-            <span><Globe2 size={14} /> একটি সবুজ পৃথিবীর জন্য</span>
+          <div className={`coin-hero-value ${heroPop ? 'coin-pop' : ''}`}>
+            <strong>{coinParts.whole}.<small>{coinParts.frac}</small></strong>
+            <span className="coin-hero-unit">কয়েন</span>
+          </div>
+          <div className="coin-hero-sub">
+            <span>টাকা ব্যালেন্স: <b>৳{bn(user.bdtBalance)}</b></span>
+            <span>র‍্যাংক: <b>#{bn(summary?.rank || 1)}</b></span>
+          </div>
+          <div className="hero-buttons">
+            <button type="button" className="btn-gold" onClick={() => go('trees')}>গাছ লাগান <ArrowUpRight size={16} /></button>
+            <button type="button" className="btn-glass" onClick={() => go('wallet')}>ওয়ালেট</button>
           </div>
         </div>
-        <div className="hero-art">
-          <div className="sun-glow" />
-          <div className="hero-ring ring1" />
-          <div className="hero-ring ring2" />
-          <div className="hero-tree">🌳</div>
-          <div className="float-chip chip-one"><Sprout size={16} /> +{bn(config?.dailyCheckinCoin ?? 0.25)} <small>আজকের চেক-ইন</small></div>
-          <div className="float-chip chip-two"><Leaf size={16} /> Green Impact <small>আপনার অবদান</small></div>
-          <div className="hill hill-back" />
-          <div className="hill hill-front" />
+
+        <div className={`home-checkin-card ${checked ? 'is-done' : ''}`}>
+          <div className="checkin-card-top">
+            <div className="checkin-icon-orb"><CalendarCheck size={24} /></div>
+            <div>
+              <h3>ডেইলি চেক-ইন</h3>
+              <p>বাংলাদেশ সময় দিনে ১ বার</p>
+            </div>
+          </div>
+          <div className="checkin-reward-box">
+            <span>আজকের উপহার</span>
+            <strong>+{bn(config?.dailyCheckinCoin ?? 0.25)} কয়েন</strong>
+          </div>
+          <button
+            type="button"
+            className={`checkin-cta-btn ${checked || adBlocked ? 'done' : ''}`}
+            disabled={checked || adBlocked}
+            onClick={onCheck}
+          >
+            {checked ? (
+              <><CheckCircle2 size={17} /> আজকের চেক-ইন সম্পন্ন</>
+            ) : adBlocked ? (
+              <>অ্যাডব্লকার বন্ধ করুন</>
+            ) : (
+              <><Sparkles size={17} /> এখনই সংগ্রহ করুন</>
+            )}
+          </button>
         </div>
       </section>
-      <section className="stats-grid">
-        <div className="stat-card coin-stat">
-          <div className="stat-top"><span>মোট কয়েন</span><span className="stat-icon gold"><Coins size={18} /></span></div>
-          <strong>{coinParts.whole}.<small>{coinParts.frac}</small></strong>
-          <div className="stat-foot">টাকা ব্যালেন্স: ৳{bn(user.bdtBalance)}</div>
-        </div>
+
+      <section className="stats-grid home-mini-stats">
         <div className="stat-card">
-          <div className="stat-top"><span>আজকের অর্জন</span><span className="stat-icon mint"><Sparkles size={18} /></span></div>
+          <div className="stat-top"><span>আজকের অর্জন</span><span className="stat-icon gold"><Coins size={18} /></span></div>
           <strong>{bn(summary?.todayEarned || 0)}</strong>
           <div className="stat-foot">কয়েন অর্জিত হয়েছে</div>
         </div>
@@ -545,9 +607,15 @@ function Home({
           <strong>#{bn(summary?.rank || 1)}</strong>
           <div className="stat-foot">লাইভ র‍্যাঙ্কিং</div>
         </div>
+        <div className="stat-card">
+          <div className="stat-top"><span>টাকা ব্যালেন্স</span><span className="stat-icon mint"><Wallet size={18} /></span></div>
+          <strong>৳{bn(user.bdtBalance)}</strong>
+          <div className="stat-foot">মাসিক ৫০% আয় ভাগ</div>
+        </div>
       </section>
+
       <div className="section-title">
-        <div><span className="eyebrow">YOUR DAILY ACTIVITIES</span><h3>আজকের কার্যক্রম</h3></div>
+        <div><span className="eyebrow">খেলুন · শিখুন · গাছ লাগান</span><h3>আজকের কার্যক্রম</h3></div>
         <button className="text-link" onClick={() => go('missions')}>সব দেখুন <ChevronRight size={16} /></button>
       </div>
       <AdBlockBanner
@@ -555,20 +623,11 @@ function Home({
         checking={adGuardChecking}
         onRecheck={() => void onVerifyAdBlock(false)}
       />
-      <section className="activity-grid">
-        <Activity
-          icon={<CalendarCheck />}
-          tint="mint"
-          title="ডেইলি চেক-ইন"
-          sub="বাংলাদেশ সময় দিনে ১ বার"
-          reward="০.২৫ কয়েন"
-          button={checked ? 'আজ সম্পন্ন' : adBlocked ? 'অ্যাডব্লকার বন্ধ করুন' : 'চেক-ইন করুন'}
-          done={checked || adBlocked}
-          onClick={onCheck}
-        />
+      <section className="activity-grid colorful-features">
         <Activity icon={<CircleHelp />} tint="purple" title="দৈনিক কুইজ" sub="জ্ঞান বাড়ান, কয়েন জিতুন" reward="০.৫০ / সঠিক উত্তর" button="কুইজ খেলুন" onClick={() => go('quiz')} />
-        <Activity icon={<Gift />} tint="peach" title="লাকি স্ক্র্যাচ" sub={summary?.scratchClaimedToday ? 'কাল আসুন' : 'অ্যাড শেষে স্ক্র্যাচ'} reward="০.২৫–৫ চক্র" button={summary?.scratchClaimedToday ? 'কাল আসুন' : 'স্ক্র্যাচ করুন'} done={summary?.scratchClaimedToday} onClick={() => go('scratch')} />
-        <Activity icon={<TreePine />} tint="green" title="ট্রী প্ল্যান্টেশন" sub="ভার্চুয়ালি গাছ বড় করুন" reward="২× পর্যন্ত রিটার্ন" button="শুরু করুন" onClick={() => go('trees')} />
+        <Activity icon={<Gift />} tint="peach" title="লাকি স্ক্র্যাচ" sub={summary?.scratchClaimedToday ? 'কাল আসুন' : 'আঙুল ঘষে পুরস্কার খুলুন'} reward="০.২৫–৫ চক্র" button={summary?.scratchClaimedToday ? 'কাল আসুন' : 'স্ক্র্যাচ করুন'} done={summary?.scratchClaimedToday} onClick={() => go('scratch')} />
+        <Activity icon={<TreePine />} tint="green" title="ট্রী প্ল্যান্টেশন" sub="ভার্চুয়ালি গাছ বড় করুন" reward="২× পর্যন্ত রিটার্ন" button="গাছ লাগান" onClick={() => go('trees')} />
+        <Activity icon={<ShieldCheck />} tint="mint" title="IronMind" sub="অভ্যাস, ফোকাস ও নামাজ" reward="আলাদা XP ও ব্যাজ" button="শুরু করুন" onClick={() => go('ironmind')} />
       </section>
       <section className="lower-grid">
         <div className="panel impact-panel">
@@ -613,7 +672,7 @@ function Activity({ icon, tint, title, sub, reward, button, onClick, done }: { i
 }
 
 function Quiz({
-  user, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock,
+  user, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock, onCoinEarn,
 }: {
   user: UserProfile;
   notify: (s: string) => void;
@@ -621,6 +680,7 @@ function Quiz({
   adGuard: AdGuardResult | null;
   adGuardChecking: boolean;
   onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
+  onCoinEarn: (label?: string) => void;
 }) {
   const [question, setQuestion] = useState<QuizQuestion | null>(null);
   const [answeredToday, setAnsweredToday] = useState(0);
@@ -659,6 +719,9 @@ function Quiz({
       }
       const res = await submitQuizAnswer(requireCurrentFbUser(), question.id, answer);
       setFeedback({ isCorrect: res.isCorrect, explanation: res.explanation, reward: res.reward });
+      if (res.isCorrect) {
+        onCoinEarn(`+${bn(res.reward)} কয়েন`);
+      }
       notify(res.isCorrect ? `সঠিক উত্তর! +${bn(res.reward)} কয়েন অর্জিত` : 'উত্তরটি সঠিক নয়');
       await onRefreshMe();
     } catch (e) {
@@ -670,7 +733,7 @@ function Quiz({
 
   return (
     <>
-      <PageHead tag="DAILY KNOWLEDGE CHALLENGE" title="আজকের কুইজ" desc="প্রতিটি সঠিক উত্তরে ০.৫০ কয়েন Firestore লেজারে যুক্ত হয়।" />
+      <PageHead tag="দৈনিক জ্ঞানের চ্যালেঞ্জ" title="আজকের কুইজ" desc="প্রতিটি সঠিক উত্তরে ০.৫০ কয়েন আপনার অ্যাকাউন্টে যোগ হবে।" />
       <AdBlockBanner
         guard={adGuard}
         checking={adGuardChecking}
@@ -681,7 +744,7 @@ function Quiz({
         <div className="panel quiz-panel">
           <div className="quiz-top">
             <span className="tag">প্রশ্ন {bn(answeredToday + (question ? 1 : 0))} / {bn(dailyLimit)}</span>
-            <span className="timer"><span className="live-dot" /> Rules যাচাইকৃত</span>
+            <span className="timer">নিরাপদ কুইজ</span>
           </div>
           <div className="progress progress-animated"><i style={{ width: `${Math.min(100, (answeredToday / Math.max(1, dailyLimit)) * 100)}%` }} /></div>
           {completed || !question ? (
@@ -729,7 +792,7 @@ function Quiz({
         <div className="panel quiz-side">
           <div className="side-illustration">🧠</div>
           <h3>জ্ঞানই শক্তি!</h3>
-          <p>সঠিক উত্তর ও ব্যালেন্স একই ট্রানজ্যাকশনে Firestore Rules দ্বারা যাচাই করা হয়।</p>
+          <p>প্রতিটি সঠিক উত্তরে আপনার ব্যালেন্স সাথে সাথেই নিরাপদে আপডেট হয়।</p>
           <div className="mini-stat"><span>আজকের সম্পন্ন</span><b>{bn(answeredToday)}টি</b></div>
           <div className="mini-stat"><span>দৈনিক সীমা</span><b>{bn(dailyLimit)}টি পর্যন্ত</b></div>
           <div className="mini-stat"><span>প্রতি সঠিক উত্তর</span><b className="green-text">০.৫০ কয়েন</b></div>
@@ -740,7 +803,7 @@ function Quiz({
 }
 
 function Scratch({
-  user, summary, config, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock, onGuardResult,
+  user, summary, config, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock, onGuardResult, onCoinEarn,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
@@ -751,6 +814,7 @@ function Scratch({
   adGuardChecking: boolean;
   onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
   onGuardResult: (res: AdGuardResult) => void;
+  onCoinEarn: (label?: string) => void;
 }) {
   const [adOpen, setAdOpen] = useState(false);
   const [adDone, setAdDone] = useState(false);
@@ -810,7 +874,8 @@ function Scratch({
       }
       const res = await claimDailyScratch(requireCurrentFbUser(), true);
       setAdDone(false);
-      notify(`অভিনন্দন! চক্র পুরস্কার +${bn(res.reward)} কয়েন লেজারে যোগ হয়েছে`);
+      onCoinEarn(`+${bn(res.reward)} কয়েন`);
+      notify(`অভিনন্দন! চক্র পুরস্কার +${bn(res.reward)} কয়েন যোগ হয়েছে`);
       await onRefreshMe();
     } catch (e) {
       notify(e instanceof Error ? e.message : 'স্ক্র্যাচ কার্ড দাবি ব্যর্থ (দিনের স্ক্র্যাচ নষ্ট হয়নি)');
@@ -822,9 +887,9 @@ function Scratch({
   return (
     <>
       <PageHead
-        tag="DAILY REWARD CYCLE • BANGLADESH TIME"
+        tag="প্রতিদিনের পুরস্কার"
         title="লাকি স্ক্র্যাচ কার্ড"
-        desc="দিনে ১ বার সুযোগ। বিজ্ঞাপন পুরো শেষ হলে স্ক্র্যাচ কার্ড খুলবে এবং নির্দিষ্ট চক্র অনুযায়ী কয়েন পাবেন।"
+        desc="দিনে ১ বার সুযোগ। বিজ্ঞাপন শেষ হলে আঙুল দিয়ে ঘষে আপনার পুরস্কার খুলে নিন।"
       />
       <AdBlockBanner
         guard={adGuard}
@@ -833,52 +898,63 @@ function Scratch({
         context="স্ক্র্যাচ কার্ডের কয়েন আয়"
       />
       <div className="scratch-wrap">
-        <div className="scratch-card">
+        <div className={`scratch-card ${adDone && !claimed ? 'scratch-unlocked' : ''}`}>
           <div className="scratch-spark">✦ ✧ ✦</div>
-          <span className="scratch-label">GREENCITY • CYCLE {bn(currentIdx + 1)}/১০</span>
-          <div className="scratch-gift">{claimed ? '🌙' : adDone ? '🎉' : '🎁'}</div>
-          <strong>
-            {claimed
-              ? (reward !== null && reward !== undefined ? bn(reward) : '✓')
-              : adDone
-                ? '?'
-                : '🔒'}
-          </strong>
-          <small>
-            {claimed
-              ? 'কাল আসুন'
-              : adDone
-                ? 'স্ক্র্যাচ আনলক হয়েছে!'
-                : 'আগে বিজ্ঞাপন শেষ করুন'}
-          </small>
+          <span className="scratch-label">GREENCITY · ধাপ {bn(currentIdx + 1)}/১০</span>
 
-          {claimed ? (
-            <button type="button" disabled>কাল আসুন</button>
-          ) : adDone ? (
-            <button type="button" onClick={() => void claim()} disabled={busy || adBlocked}>
-              {busy ? 'খোলা হচ্ছে...' : adBlocked ? 'অ্যাডব্লকার বন্ধ করুন' : 'স্ক্র্যাচ করে কয়েন নিন'}
-            </button>
+          {adDone && !claimed ? (
+            <>
+              <ScratchCanvas
+                width={236}
+                height={164}
+                disabled={busy || adBlocked}
+                onReveal={() => void claim()}
+              >
+                <div className="scratch-prize-reveal">
+                  <span className="prize-emoji">🎉</span>
+                  <strong>+{bn(SCRATCH_CYCLE_CENTS[currentIdx] / 100)}</strong>
+                  <small>কয়েন পুরস্কার!</small>
+                </div>
+              </ScratchCanvas>
+              <button type="button" onClick={() => void claim()} disabled={busy || adBlocked}>
+                {busy ? 'খোলা হচ্ছে...' : adBlocked ? 'অ্যাডব্লকার বন্ধ করুন' : 'সরাসরি কয়েন নিন'}
+              </button>
+            </>
           ) : (
-            <button type="button" onClick={() => void startAd()} disabled={busy || adBlocked}>
-              <Play size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              {busy
-                ? 'যাচাই হচ্ছে...'
-                : adBlocked
-                  ? 'কয়েন পেতে অ্যাডব্লকার বন্ধ করুন'
-                  : config?.testAdsEnabled
-                    ? 'টেস্ট অ্যাড দেখে স্ক্র্যাচ করুন'
-                    : 'অ্যাড দেখে স্ক্র্যাচ করুন'}
-            </button>
+            <>
+              <div className="scratch-gift">{claimed ? '🌙' : '🎁'}</div>
+              <strong>
+                {claimed
+                  ? (reward !== null && reward !== undefined ? bn(reward) : '✓')
+                  : '🔒'}
+              </strong>
+              <small>{claimed ? 'কাল আসুন' : 'আগে বিজ্ঞাপন শেষ করুন'}</small>
+
+              {claimed ? (
+                <button type="button" disabled>কাল আসুন</button>
+              ) : (
+                <button type="button" onClick={() => void startAd()} disabled={busy || adBlocked}>
+                  <Play size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                  {busy
+                    ? 'যাচাই হচ্ছে...'
+                    : adBlocked
+                      ? 'কয়েন পেতে অ্যাডব্লকার বন্ধ করুন'
+                      : config?.testAdsEnabled
+                        ? 'টেস্ট অ্যাড দেখে স্ক্র্যাচ করুন'
+                        : 'অ্যাড দেখে স্ক্র্যাচ করুন'}
+                </button>
+              )}
+            </>
           )}
         </div>
 
         <div className="scratch-info">
-          <span className="eyebrow">REWARD CYCLE (REPEATS AFTER 10)</span>
+          <span className="eyebrow">পুরস্কার চক্র</span>
           <h3>{claimed ? 'আজ খেলা হয়ে গেছে — কাল আসুন' : '১০-ধাপের নির্দিষ্ট পুরস্কার চক্র'}</h3>
           <p>
             {claimed
-              ? 'বাংলাদেশ সময় অনুযায়ী আজকের স্ক্র্যাচ শেষ। আজ কোনো বিজ্ঞাপন দেখানো হবে না। আগামীকাল আবার আসুন।'
-              : 'বিজ্ঞাপনটি বাটনে ক্লিক করে শুরু হয় এবং পুরো শেষ না করলে কোনো কয়েন যোগ হয় না।'}
+              ? 'বাংলাদেশ সময় অনুযায়ী আজকের স্ক্র্যাচ শেষ। আগামীকাল আবার আসুন।'
+              : 'বিজ্ঞাপনটি পুরো শেষ হলে সোনালি কার্ডটি আঙুল দিয়ে ঘষে আপনার পুরস্কার সংগ্রহ করুন।'}
           </p>
 
           <div className="scratch-cycle-grid">
@@ -893,8 +969,8 @@ function Scratch({
             ))}
           </div>
 
-          <div className="rule"><CheckCircle2 /> দিনে ১ বার (request.time UTC+6)</div>
-          <div className="rule"><CheckCircle2 /> Firestore Rules চক্রের মান যাচাই করে</div>
+          <div className="rule"><CheckCircle2 /> বাংলাদেশ সময় দিনে ১ বার সুযোগ</div>
+          <div className="rule"><CheckCircle2 /> নির্দিষ্ট চক্র অনুযায়ী পুরস্কার নিশ্চিত</div>
           <div className="rule"><CheckCircle2 /> {config?.testAdsEnabled ? 'বর্তমানে টেস্ট অ্যাড মোড চালু আছে' : 'রিয়েল রিওয়ার্ড মোড চালু'}</div>
         </div>
       </div>
@@ -976,7 +1052,7 @@ function WalletPage({ user, notify, onRefreshMe }: { user: UserProfile; notify: 
 
   return (
     <>
-      <PageHead tag="YOUR REWARD CENTER" title="আমার ওয়ালেট" desc="Firestore অপরিবর্তনীয় কয়েন লেজার, মাসিক ৫০/৩০/২০ আয় ভাগ, রিচার্জ এবং ডোনেশন।" />
+      <PageHead tag="আপনার পুরস্কার কেন্দ্র" title="আমার ওয়ালেট" desc="কয়েনের ইতিহাস, মাসিক ৫০/৩০/২০ আয় ভাগ, রিচার্জ এবং ডোনেশন।" />
       <div className="wallet-grid">
         <div className="wallet-main">
           <span>মোট কয়েন ব্যালেন্স</span>
@@ -1067,7 +1143,7 @@ function WalletPage({ user, notify, onRefreshMe }: { user: UserProfile; notify: 
       )}
 
       <div className="panel history">
-        <div className="panel-head"><h3>সাম্প্রতিক কয়েন লেজার</h3><span className="tag">অপরিবর্তনীয় রেকর্ড</span></div>
+        <div className="panel-head"><h3>সাম্প্রতিক কয়েনের ইতিহাস</h3><span className="tag">সুরক্ষিত রেকর্ড</span></div>
         {(!wallet || wallet.ledger.length === 0) ? (
           <p className="muted mt-12">এখনো কোনো লেনদেন নেই। চেক-ইন বা কুইজ থেকে শুরু করুন।</p>
         ) : (
@@ -1097,49 +1173,6 @@ function WalletPage({ user, notify, onRefreshMe }: { user: UserProfile; notify: 
           ))}
         </div>
       )}
-    </>
-  );
-}
-
-function TV({ tab, setTab }: { tab: string; setTab: (s: string) => void }) {
-  const [channels, setChannels] = useState<TvChannel[]>([]);
-  useEffect(() => {
-    void loadTvChannels().then(setChannels);
-  }, []);
-  const filtered = channels.filter((x) => tab === 'সব' || x.category === tab);
-  return (
-    <>
-      <PageHead tag="WATCH • LEARN • INSPIRE" title="GreenCity লাইভ টিভি" desc="পরিবেশ, প্রকৃতি ও বিশ্বজুড়ে অনুপ্রেরণামূলক কনটেন্ট দেখুন।" />
-      <div className="tv-feature">
-        <div className="tv-screen">
-          <div className="play-circle"><Play fill="currentColor" /></div>
-          <span className="tv-live">● LIVE CHANNEL</span>
-          <div className="tv-screen-title">NATURE<br /><em>IN FOCUS</em></div>
-          <small>অনুমোদিত YouTube এম্বেড যুক্ত হলে এখানে প্রদর্শিত হবে</small>
-        </div>
-        <div className="tv-feature-info">
-          <span className="tag">FEATURED CHANNEL</span>
-          <h2>প্রকৃতির সঙ্গে থাকুন</h2>
-          <p>প্রকৃতি ও পরিবেশ বিষয়ক ভিডিও এবং নির্বাচিত লাইভ চ্যানেল উপভোগ করুন।</p>
-          <div className="rule"><Play /> YouTube নিরাপদ এম্বেড সমর্থিত</div>
-          <div className="rule"><ShieldCheck /> ডোমেইন-ভ্যালিডেটেড কনটেন্ট সোর্স</div>
-        </div>
-      </div>
-      <div className="section-title"><div><span className="eyebrow">EXPLORE CHANNELS</span><h3>চ্যানেলসমূহ</h3></div></div>
-      <div className="filter-tabs">
-        {['সব', 'প্রকৃতি', 'শিক্ষা', 'ডকুমেন্টারি'].map((x) => (
-          <button className={tab === x ? 'active' : ''} onClick={() => setTab(x)} key={x}>{x}</button>
-        ))}
-      </div>
-      <div className="channel-grid">
-        {filtered.map((ch) => (
-          <div className="channel-card" key={ch.id}>
-            <div><span>{ch.emoji}</span><Play /></div>
-            <b>{ch.title}</b>
-            <small>{ch.category}{ch.isLive ? ' • LIVE' : ''}</small>
-          </div>
-        ))}
-      </div>
     </>
   );
 }
@@ -1445,6 +1478,13 @@ function Profile({
           </div>
         </div>
         <div style={{ display: 'grid', gap: 14 }}>
+          <XpConvertCard
+            uid={user.firebaseUid}
+            userName={user.name}
+            userEmail={user.email}
+            notify={notify}
+            compact
+          />
           <ReferralBox user={user} notify={notify} />
           <div className="panel profile-settings">
             <h3>অ্যাকাউন্ট</h3>
@@ -1454,6 +1494,33 @@ function Profile({
         </div>
       </div>
     </>
+  );
+}
+
+function TopbarCoinChip({
+  balance,
+  pulseKey,
+  onOpenWallet,
+}: {
+  balance: number;
+  pulseKey: number;
+  onOpenWallet: () => void;
+}) {
+  const { display, popping, gainLabel } = useAnimatedCoinValue(balance, pulseKey);
+  return (
+    <button
+      type="button"
+      className={`topbar-coin-btn ${popping ? 'coin-pop' : ''}`}
+      onClick={onOpenWallet}
+      aria-label={`কয়েন ব্যালেন্স ${formatBnCoin(balance)}`}
+      title="ওয়ালেট খুলুন"
+    >
+      <Coins size={15} />
+      <span className="topbar-coin-num">{formatBnCoin(display)}</span>
+      {gainLabel !== null && gainLabel > 0 && (
+        <span className="topbar-coin-delta" aria-hidden="true">+{formatBnCoin(gainLabel)}</span>
+      )}
+    </button>
   );
 }
 

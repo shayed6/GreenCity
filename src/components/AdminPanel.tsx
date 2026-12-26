@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Users, Coins, Wallet, CheckCircle2, XCircle, Plus, Trash2, RefreshCw, Calculator,
-  BookOpen, SlidersHorizontal, TreePine, Link2, UserPlus, Sparkles, Database
+  BookOpen, SlidersHorizontal, TreePine, Link2, UserPlus, Sparkles, Database, Footprints,
+  Tv, Upload, Download
 } from 'lucide-react';
 import {
   adminAddQuiz,
+  adminBulkImportTvChannels,
   adminDeleteQuiz,
+  adminDeleteTreeProject,
+  adminDeleteTvChannel,
   adminExecuteMonthlyShare,
   adminGetOverview,
   adminGetSettings,
@@ -15,18 +19,29 @@ import {
   adminListQuiz,
   adminListRedemptions,
   adminListReferrals,
+  adminListTvChannels,
   adminListUsers,
+  adminListWalkingUsers,
+  adminListXpConversions,
   adminPreviewMonthlyShare,
   adminResetTestCoins,
   adminReviewRedemption,
   adminReviewReferral,
+  adminReviewXpConversion,
+  adminSaveRealTreeProof,
   adminSaveSettings,
   adminSaveSpecies,
+  adminSaveTreeProject,
+  adminSaveTvChannel,
   adminSeedDefaults,
+  adminSeedVerifiedTvChannels,
   adminToggleBan,
+  adminToggleWalkingBlock,
   adminUpdateTree,
   listTreeSpecies,
+  loadTreeHubMeta,
 } from '../lib/firestore';
+import { TV_CATEGORIES, VERIFIED_TV_SEEDS, parseTvCsv } from '../data/tvCatalog';
 import {
   REFERRAL_BONUS_CENTS,
   REFERRAL_THRESHOLD_CENTS,
@@ -37,10 +52,14 @@ import {
   type AdminTreeItem,
   type MonthlySharePreview,
   type MonthlyShareRecord,
+  type PlantationProject,
   type RedemptionItem,
   type ReferralRecord,
   type TreeSpecies,
+  type TvChannel,
   type UserProfile,
+  type WalkingProfile,
+  type XpConversionRequest,
 } from '../types';
 
 const bn = (n: number) => new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 2 }).format(n);
@@ -53,12 +72,29 @@ interface Props {
   onConfigUpdated?: () => Promise<void>;
 }
 
-type AdminTab = 'overview' | 'users' | 'trees' | 'referrals' | 'monthly' | 'ledger' | 'settings' | 'recharges' | 'quiz';
+type AdminTab = 'overview' | 'users' | 'trees' | 'walkinghub' | 'xp' | 'tv' | 'referrals' | 'monthly' | 'ledger' | 'settings' | 'recharges' | 'quiz';
 
 export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: Props) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [walkingUsers, setWalkingUsers] = useState<WalkingProfile[]>([]);
+  const [walkingOnlyFlagged, setWalkingOnlyFlagged] = useState(false);
+  const [xpRequests, setXpRequests] = useState<XpConversionRequest[]>([]);
+  const [xpFilter, setXpFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
+  const [xpNotes, setXpNotes] = useState<Record<string, string>>({});
+  const [xpBusyId, setXpBusyId] = useState<string | null>(null);
+  // Live TV admin state
+  const [tvList, setTvList] = useState<TvChannel[]>([]);
+  const [tvFilter, setTvFilter] = useState<'all' | 'verified' | 'missing' | 'disabled'>('all');
+  const [editingTvId, setEditingTvId] = useState<string | null>(null);
+  const [tvTitle, setTvTitle] = useState('');
+  const [tvCategory, setTvCategory] = useState<string>(TV_CATEGORIES[0]);
+  const [tvEmoji, setTvEmoji] = useState('📺');
+  const [tvUrl, setTvUrl] = useState('');
+  const [tvEnabled, setTvEnabled] = useState(true);
+  const [tvCsvText, setTvCsvText] = useState('');
+  const [tvBusy, setTvBusy] = useState(false);
   const [ledger, setLedger] = useState<AdminLedgerData | null>(null);
   const [ledgerUserFilter, setLedgerUserFilter] = useState('');
   const [rewardSettings, setRewardSettings] = useState<AdminSettings | null>(null);
@@ -91,6 +127,21 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
   const [spImageUrl, setSpImageUrl] = useState('');
   const [spActive, setSpActive] = useState(true);
   const [treePhotoDrafts, setTreePhotoDrafts] = useState<Record<string, string>>({});
+  const [treeDateDrafts, setTreeDateDrafts] = useState<Record<string, string>>({});
+
+  // Tree plantation projects state
+  const [projectsList, setProjectsList] = useState<PlantationProject[]>([]);
+  const [editingProjId, setEditingProjId] = useState<string | null>(null);
+  const [projTitle, setProjTitle] = useState('');
+  const [projRegion, setProjRegion] = useState('');
+  const [projCountry, setProjCountry] = useState('BD');
+  const [projSpeciesId, setProjSpeciesId] = useState('');
+  const [projSpeciesName, setProjSpeciesName] = useState('');
+  const [projLat, setProjLat] = useState('23.8103');
+  const [projLng, setProjLng] = useState('90.4125');
+  const [projImageUrl, setProjImageUrl] = useState('');
+  const [projDesc, setProjDesc] = useState('');
+  const [projActive, setProjActive] = useState(true);
 
   // Settings state
   const [sQuizLimit, setSQuizLimit] = useState('100');
@@ -118,19 +169,27 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
       } else if (active === 'users') {
         setUsersList(await adminListUsers());
       } else if (active === 'trees') {
-        const [spList, tList, st] = await Promise.all([
+        const [spList, tList, st, hubMeta] = await Promise.all([
           listTreeSpecies(false),
           adminListAllTrees(),
           adminGetSettings(),
+          loadTreeHubMeta(),
         ]);
         setTreeSpeciesList(spList);
         setPlantedTrees(tList);
+        setProjectsList(hubMeta.projects);
         setDailyBonusCap(String(st.treeDailyBonusLimitCents));
         setPerTreeBonusCap(String(st.treeMaxBonusPerTreeCents));
         setRewardSettings(st);
         const drafts: Record<string, string> = {};
-        for (const tr of tList) drafts[tr.id] = tr.photoUrl || '';
+        const dates: Record<string, string> = {};
+        for (const tr of tList) {
+          const proof = hubMeta.proofs[tr.id];
+          drafts[tr.id] = proof?.photoUrl || tr.photoUrl || '';
+          dates[tr.id] = proof?.realPlantedDate || (tr.isRealPlanted ? tr.plantedAt.slice(0, 10) : '');
+        }
         setTreePhotoDrafts(drafts);
+        setTreeDateDrafts(dates);
       } else if (active === 'referrals') {
         setReferrals(await adminListReferrals());
       } else if (active === 'monthly') {
@@ -159,6 +218,12 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
         setRecharges(await adminListRedemptions());
       } else if (active === 'quiz') {
         setQuestions(await adminListQuiz());
+      } else if (active === 'walkinghub') {
+        setWalkingUsers(await adminListWalkingUsers());
+      } else if (active === 'xp') {
+        setXpRequests(await adminListXpConversions());
+      } else if (active === 'tv') {
+        setTvList(await adminListTvChannels());
       }
     } catch (e) {
       notify(e instanceof Error ? e.message : 'অ্যাডমিন ডেটা লোড করা যায়নি');
@@ -199,7 +264,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
         treeMaxBonusPerTreeCents: Number(perTreeBonusCap),
         testAdsEnabled: sTestAds,
       });
-      notify('সেটিংস Firestore-এ সংরক্ষিত হয়েছে');
+      notify('সেটিংস সংরক্ষিত হয়েছে');
       if (onConfigUpdated) await onConfigUpdated();
       await loadTab('settings');
       await onRefreshMe();
@@ -395,9 +460,90 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
     }
   };
 
-  const updatePlantedTree = async (tree: AdminTreeItem, patch: { isRealPlanted?: boolean; photoUrl?: string | null }) => {
+  const resetProjectForm = () => {
+    setEditingProjId(null);
+    setProjTitle('');
+    setProjRegion('');
+    setProjCountry('BD');
+    setProjSpeciesId('');
+    setProjSpeciesName('');
+    setProjLat('23.8103');
+    setProjLng('90.4125');
+    setProjImageUrl('');
+    setProjDesc('');
+    setProjActive(true);
+  };
+
+  const startEditProject = (p: PlantationProject) => {
+    setEditingProjId(p.id);
+    setProjTitle(p.title);
+    setProjRegion(p.region);
+    setProjCountry(p.countryCode || 'BD');
+    setProjSpeciesId(p.speciesId || '');
+    setProjSpeciesName(p.speciesName || '');
+    setProjLat(String(p.lat));
+    setProjLng(String(p.lng));
+    setProjImageUrl(p.imageUrl || '');
+    setProjDesc(p.description || '');
+    setProjActive(p.isActive !== false);
+  };
+
+  const saveProject = async (e: FormEvent) => {
+    e.preventDefault();
     try {
-      await adminUpdateTree(tree.id, patch);
+      const matchedSp = treeSpeciesList.find((s) => s.id === projSpeciesId);
+      await adminSaveTreeProject(editingProjId, {
+        title: projTitle,
+        region: projRegion,
+        countryCode: projCountry,
+        speciesId: projSpeciesId,
+        speciesName: projSpeciesName.trim() || matchedSp?.name || 'দেশি চারা',
+        description: projDesc,
+        imageUrl: projImageUrl.trim() || null,
+        lat: Number(projLat),
+        lng: Number(projLng),
+        isActive: projActive,
+      });
+      notify(editingProjId ? 'বৃক্ষরোপণ প্রকল্প আপডেট হয়েছে' : 'নতুন বৃক্ষরোপণ প্রকল্প যুক্ত হয়েছে');
+      resetProjectForm();
+      await loadTab('trees');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'প্রকল্প সংরক্ষণ ব্যর্থ');
+    }
+  };
+
+  const removeProject = async (projectId: string) => {
+    try {
+      await adminDeleteTreeProject(projectId);
+      notify('প্রকল্প মুছে ফেলা হয়েছে');
+      if (editingProjId === projectId) resetProjectForm();
+      await loadTab('trees');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'প্রকল্প মুছতে ব্যর্থ');
+    }
+  };
+
+  const updatePlantedTree = async (
+    tree: AdminTreeItem,
+    patch: { isRealPlanted?: boolean; photoUrl?: string | null; realPlantedDate?: string | null }
+  ) => {
+    try {
+      const treePatch: { isRealPlanted?: boolean; photoUrl?: string | null } = {};
+      if (patch.isRealPlanted !== undefined) treePatch.isRealPlanted = patch.isRealPlanted;
+      if (patch.photoUrl !== undefined) treePatch.photoUrl = patch.photoUrl;
+      if (Object.keys(treePatch).length > 0) {
+        await adminUpdateTree(tree.id, treePatch);
+      }
+      if (patch.realPlantedDate !== undefined || patch.photoUrl !== undefined || patch.isRealPlanted) {
+        const nextPhoto = patch.photoUrl !== undefined ? patch.photoUrl : (treePhotoDrafts[tree.id] || '').trim() || tree.photoUrl || null;
+        const nextDate = patch.realPlantedDate !== undefined
+          ? patch.realPlantedDate
+          : (treeDateDrafts[tree.id] || '').trim() || new Date().toISOString().slice(0, 10);
+        await adminSaveRealTreeProof(tree.id, {
+          realPlantedDate: nextDate || null,
+          photoUrl: nextPhoto,
+        });
+      }
       notify('গাছের তথ্য আপডেট হয়েছে');
       await loadTab('trees');
     } catch (err) {
@@ -409,7 +555,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
     <>
       <div className="page-head">
         <div>
-          <span className="eyebrow">ADMINISTRATION • FIREBASE SPARK</span>
+          <span className="eyebrow">পরিচালনা প্যানেল</span>
           <h2>অ্যাডমিন প্যানেল</h2>
           <p>ব্যবহারকারী, গাছ, রেফারেল অনুমোদন, মাসিক ৫০/৩০/২০ আয় ভাগ, টেস্ট কয়েন রিসেট ও কুইজ ব্যাংক।</p>
         </div>
@@ -423,9 +569,12 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
           ['overview', 'ওভারভিউ'],
           ['users', 'ব্যবহারকারী'],
           ['trees', 'গাছ ব্যবস্থাপনা'],
+          ['walkinghub', 'Walkinghub'],
+          ['xp', 'XP কনভার্ট'],
+          ['tv', 'লাইভ টিভি'],
           ['referrals', 'রেফারেল অনুমোদন'],
           ['monthly', 'মাসিক ৫০/৩০/২০'],
-          ['ledger', 'কয়েন লেজার'],
+          ['ledger', 'কয়েনের ইতিহাস'],
           ['settings', 'সেটিংস ও রিসেট'],
           ['recharges', 'রিচার্জ কিউ'],
           ['quiz', 'কুইজ ব্যাংক'],
@@ -435,6 +584,135 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
           </button>
         ))}
       </div>
+
+      {tab === 'xp' && (
+        <div className="panel">
+          <div className="panel-head">
+            <div>
+              <span className="eyebrow">XP → কয়েন অনুরোধ</span>
+              <h3><Sparkles size={17} /> XP কনভার্ট অনুমোদন কিউ</h3>
+              <p>প্রতি ১,০০,০০০ XP = ৫০০ কয়েন। অনুমোদন করলে কয়েন যোগ হবে ও coin ledger-এ লেখা হবে; বাতিল করলে XP ফেরত যাবে।</p>
+            </div>
+            <div className="walk-admin-filters">
+              {([
+                ['pending', 'অপেক্ষমাণ'],
+                ['approved', 'অনুমোদিত'],
+                ['rejected', 'বাতিল'],
+                ['all', 'সব'],
+              ] as const).map(([fId, fLabel]) => (
+                <button
+                  key={fId}
+                  type="button"
+                  className={`table-btn ${xpFilter === fId ? 'ok' : ''}`}
+                  onClick={() => setXpFilter(fId)}
+                >
+                  {fLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {(() => {
+            const visible = xpFilter === 'all' ? xpRequests : xpRequests.filter((r) => r.status === xpFilter);
+            if (visible.length === 0) {
+              return <p className="muted" style={{ marginTop: 14 }}>এই ফিল্টারে কোনো XP কনভার্ট অনুরোধ নেই।</p>;
+            }
+            return (
+              <div className="admin-table-wrap" style={{ marginTop: 14 }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>ইউজার</th>
+                      <th>পরিমাণ</th>
+                      <th>অবস্থা</th>
+                      <th>নোট</th>
+                      <th>পদক্ষেপ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((req) => (
+                      <tr key={req.id}>
+                        <td><b>{req.userName}</b><br /><small>{req.userEmail}</small></td>
+                        <td>
+                          <b>{bnInt(req.xpAmount)} XP</b>
+                          <br />
+                          <small>→ {bn(req.coins)} কয়েন</small>
+                        </td>
+                        <td>
+                          <span className={`status-pill ${req.status === 'approved' ? 'paid' : req.status === 'rejected' ? 'rejected' : 'pending'}`}>
+                            {req.status === 'approved' ? 'অনুমোদিত' : req.status === 'rejected' ? 'বাতিল (XP ফেরত)' : 'অপেক্ষমাণ'}
+                          </span>
+                        </td>
+                        <td>
+                          {req.status === 'pending' ? (
+                            <input
+                              type="text"
+                              placeholder="ঐচ্ছিক মন্তব্য"
+                              value={xpNotes[req.id] ?? ''}
+                              onChange={(e) => setXpNotes((prev) => ({ ...prev, [req.id]: e.target.value }))}
+                              maxLength={160}
+                              style={{ width: '100%', minWidth: 140, padding: '6px 8px', borderRadius: 8, border: '1px solid #d7e8dc', fontSize: 12 }}
+                            />
+                          ) : (
+                            <small>{req.adminNote || '—'}</small>
+                          )}
+                        </td>
+                        <td>
+                          {req.status === 'pending' ? (
+                            <div className="action-cell">
+                              <button
+                                type="button"
+                                className="table-btn ok"
+                                disabled={xpBusyId === req.id}
+                                onClick={async () => {
+                                  setXpBusyId(req.id);
+                                  try {
+                                    await adminReviewXpConversion(req.id, 'approved', xpNotes[req.id] || '');
+                                    notify(`অনুমোদিত! +${bn(req.coins)} কয়েন যোগ হয়েছে এবং ledger-এ নথিভুক্ত হয়েছে।`);
+                                    await loadTab('xp');
+                                    await onRefreshMe();
+                                  } catch (err) {
+                                    notify(err instanceof Error ? err.message : 'অনুমোদন ব্যর্থ');
+                                  } finally {
+                                    setXpBusyId(null);
+                                  }
+                                }}
+                              >
+                                <CheckCircle2 size={13} /> অনুমোদন
+                              </button>
+                              <button
+                                type="button"
+                                className="table-btn bad"
+                                disabled={xpBusyId === req.id}
+                                onClick={async () => {
+                                  setXpBusyId(req.id);
+                                  try {
+                                    await adminReviewXpConversion(req.id, 'rejected', xpNotes[req.id] || '');
+                                    notify(`অনুরোধ বাতিল হয়েছে; ${bnInt(req.xpAmount)} XP ইউজারকে ফেরত দেওয়া হয়েছে।`);
+                                    await loadTab('xp');
+                                  } catch (err) {
+                                    notify(err instanceof Error ? err.message : 'বাতিল ব্যর্থ');
+                                  } finally {
+                                    setXpBusyId(null);
+                                  }
+                                }}
+                              >
+                                <XCircle size={13} /> বাতিল
+                              </button>
+                            </div>
+                          ) : (
+                            <small>{req.ledgerId ? `Ledger: ${req.ledgerId}` : 'XP ফেরত'}</small>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {tab === 'overview' && overview && (
         <>
@@ -447,7 +725,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
             <div className="stat-card">
               <div className="stat-top"><span>প্রচলিত কয়েন</span><span className="stat-icon gold"><Coins size={18} /></span></div>
               <strong>{bn(overview.stats.circulatingCoins)}</strong>
-              <div className="stat-foot">Firestore লেজার ব্যালেন্স</div>
+              <div className="stat-foot">সকল সদস্যের মোট ব্যালেন্স</div>
             </div>
             <div className="stat-card">
               <div className="stat-top"><span>টাকা দায় (BDT)</span><span className="stat-icon mint"><Wallet size={18} /></span></div>
@@ -462,8 +740,8 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
           </div>
 
           <div className="panel admin-readiness">
-            <h3>সিস্টেম ও সিকিউরিটি স্ট্যাটাস</h3>
-            <div className="mini-stat"><span>প্ল্যান</span><b>Cloudflare Workers (Assets) + Firebase Spark (Auth &amp; Firestore)</b></div>
+            <h3>অ্যাপের অবস্থা ও সারাংশ</h3>
+            <div className="mini-stat"><span>সেবার অবস্থা</span><b className="green-text">সক্রিয়</b></div>
             <div className="mini-stat"><span>টেস্ট অ্যাড মোড</span><b className={overview.testAdsEnabled ? 'red-text' : 'green-text'}>{overview.testAdsEnabled ? 'চালু (লঞ্চের আগে টেস্ট কয়েন মুছুন)' : 'বন্ধ (রিয়েল মোড)'}</b></div>
             <div className="mini-stat"><span>বাংলাদেশ তারিখ</span><b>{overview.bdToday}</b></div>
             <div className="mini-stat"><span>মোট ডোনেশন</span><b>৳{bn(overview.stats.totalDonationsBdt)}</b></div>
@@ -502,7 +780,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                     <td><span className={`status-pill ${u.isBanned ? 'rejected' : 'paid'}`}>{u.isBanned ? 'স্থগিত' : 'সক্রিয়'}</span></td>
                     <td className="action-cell">
                       <button className="table-btn" onClick={() => openUserLedger(u.id)}>
-                        <BookOpen size={13} /> লেজার
+                        <BookOpen size={13} /> ইতিহাস
                       </button>
                       <button className={`table-btn ${u.isBanned ? 'ok' : 'danger'}`} onClick={() => void toggleBan(u)}>
                         {u.isBanned ? 'আনব্লক' : 'ব্লক'}
@@ -807,8 +1085,78 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
             </div>
           </div>
 
+          <div className="admin-species-grid">
+            <div className="panel">
+              <h3><Plus size={16} /> {editingProjId ? 'বৃক্ষরোপণ প্রকল্প সম্পাদনা' : 'নতুন বৃক্ষরোপণ প্রকল্প যোগ করুন'}</h3>
+              <form onSubmit={saveProject} className="gc-form">
+                <div className="admin-row-2">
+                  <label><span>প্রকল্পের শিরোনাম</span><input value={projTitle} onChange={(e) => setProjTitle(e.target.value)} placeholder="সুন্দরবন ম্যানগ্রোভ সুরক্ষা" required maxLength={80} /></label>
+                  <label><span>দেশ / এলাকা</span><input value={projRegion} onChange={(e) => setProjRegion(e.target.value)} placeholder="সুন্দরবন, বাংলাদেশ" required maxLength={60} /></label>
+                </div>
+                <div className="admin-row-2">
+                  <label>
+                    <span>সংযুক্ত গাছের ধরন</span>
+                    <select
+                      value={projSpeciesId}
+                      onChange={(e) => {
+                        setProjSpeciesId(e.target.value);
+                        const found = treeSpeciesList.find((s) => s.id === e.target.value);
+                        if (found) setProjSpeciesName(found.name);
+                      }}
+                    >
+                      <option value="">যেকোনো ধরন</option>
+                      {treeSpeciesList.map((s) => (
+                        <option key={s.id} value={s.id}>{s.emoji} {s.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label><span>গাছের ধরনের নাম (কার্ডে)</span><input value={projSpeciesName} onChange={(e) => setProjSpeciesName(e.target.value)} placeholder="ম্যানগ্রোভ চারা" maxLength={60} /></label>
+                </div>
+                <div className="admin-row-2">
+                  <label><span>অক্ষাংশ (Lat)</span><input type="number" step="any" min={-90} max={90} value={projLat} onChange={(e) => setProjLat(e.target.value)} required /></label>
+                  <label><span>দ্রাঘিমাংশ (Lng)</span><input type="number" step="any" min={-180} max={180} value={projLng} onChange={(e) => setProjLng(e.target.value)} required /></label>
+                </div>
+                <div className="admin-row-2">
+                  <label><span>দেশের কোড</span><input value={projCountry} onChange={(e) => setProjCountry(e.target.value.toUpperCase())} maxLength={4} /></label>
+                  <label><span>ছবির URL (https://)</span><input type="url" placeholder="https://example.com/project.jpg" value={projImageUrl} onChange={(e) => setProjImageUrl(e.target.value)} /></label>
+                </div>
+                <label><span>সংক্ষিপ্ত বিবরণ</span><input value={projDesc} onChange={(e) => setProjDesc(e.target.value)} placeholder="প্রকল্পের লক্ষ্য ও উপকারিতা..." maxLength={240} /></label>
+                <label className="admin-checkbox-row">
+                  <input type="checkbox" checked={projActive} onChange={(e) => setProjActive(e.target.checked)} />
+                  <span>সক্রিয় প্রকল্প</span>
+                </label>
+                <div className="action-cell">
+                  <button type="submit" className="primary-btn">{editingProjId ? 'প্রকল্প আপডেট করুন' : 'প্রকল্প যোগ করুন'}</button>
+                  {editingProjId && <button type="button" className="table-btn" onClick={resetProjectForm}>বাতিল</button>}
+                </div>
+              </form>
+            </div>
+
+            <div className="panel">
+              <h3><TreePine size={16} /> বৃক্ষরোপণ প্রকল্পসমূহ ({bn(projectsList.length)})</h3>
+              {projectsList.length === 0 ? (
+                <p className="muted">এখনো কোনো কাস্টম প্রকল্প যোগ করা হয়নি — ইউজাররা এখন GreenCity-র ডিফল্ট প্রকল্পগুলো দেখছে।</p>
+              ) : (
+                <div className="admin-list">
+                  {projectsList.map((p) => (
+                    <div className="admin-list-row" key={p.id}>
+                      <div>
+                        <b>{p.title} <span className={`status-pill ${p.isActive ? 'paid' : 'rejected'}`}>{p.isActive ? 'সক্রিয়' : 'বন্ধ'}</span></b>
+                        <small>{p.region} • {p.speciesName || 'দেশি চারা'}</small>
+                      </div>
+                      <div className="action-cell">
+                        <button type="button" className="table-btn ok" onClick={() => startEditProject(p)}>সম্পাদনা</button>
+                        <button type="button" className="table-btn" onClick={() => void removeProject(p.id)} aria-label="প্রকল্প মুছুন"><Trash2 size={13} /></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="panel">
-            <h3>আসল গাছ লাগানোর তালিকা ও ছবির URL ({bn(plantedTrees.length)})</h3>
+            <h3>আসল গাছ লাগানোর তালিকা, ছবি ও তারিখ ({bn(plantedTrees.length)})</h3>
             {plantedTrees.length === 0 ? (
               <p className="muted">এখনো কোনো ইউজার গাছ রোপণ করেনি।</p>
             ) : (
@@ -819,7 +1167,7 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                       <th>ইউজার</th>
                       <th>গাছ ও স্থান</th>
                       <th>অবস্থা</th>
-                      <th>ছবির URL</th>
+                      <th>ছবির URL ও রোপণের তারিখ</th>
                       <th>আসল গাছ</th>
                     </tr>
                   </thead>
@@ -837,13 +1185,33 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
                               value={treePhotoDrafts[tr.id] ?? ''}
                               onChange={(e) => setTreePhotoDrafts((prev) => ({ ...prev, [tr.id]: e.target.value }))}
                             />
-                            <button type="button" className="table-btn ok" onClick={() => void updatePlantedTree(tr, { photoUrl: (treePhotoDrafts[tr.id] || '').trim() || null })}>
+                            <input
+                              type="date"
+                              aria-label="রোপণের তারিখ"
+                              value={treeDateDrafts[tr.id] ?? ''}
+                              onChange={(e) => setTreeDateDrafts((prev) => ({ ...prev, [tr.id]: e.target.value }))}
+                            />
+                            <button
+                              type="button"
+                              className="table-btn ok"
+                              onClick={() => void updatePlantedTree(tr, {
+                                photoUrl: (treePhotoDrafts[tr.id] || '').trim() || null,
+                                realPlantedDate: (treeDateDrafts[tr.id] || '').trim() || null,
+                              })}
+                            >
                               <Link2 size={12} /> সেভ
                             </button>
                           </div>
                         </td>
                         <td>
-                          <button type="button" className={`table-btn ${tr.isRealPlanted ? 'ok' : ''}`} onClick={() => void updatePlantedTree(tr, { isRealPlanted: !tr.isRealPlanted })}>
+                          <button
+                            type="button"
+                            className={`table-btn ${tr.isRealPlanted ? 'ok' : ''}`}
+                            onClick={() => void updatePlantedTree(tr, {
+                              isRealPlanted: !tr.isRealPlanted,
+                              realPlantedDate: (treeDateDrafts[tr.id] || '').trim() || new Date().toISOString().slice(0, 10),
+                            })}
+                          >
                             {tr.isRealPlanted ? '✓ রোপিত' : 'চিহ্নিত করুন'}
                           </button>
                         </td>
@@ -861,8 +1229,8 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
         <div className="panel">
           <div className="panel-head">
             <div>
-              <span className="eyebrow">ATOMIC FIRESTORE LEDGER • 1 COIN = 100 UNITS</span>
-              <h3><BookOpen size={17} /> কয়েন লেজার অডিট</h3>
+              <span className="eyebrow">কয়েন রেকর্ড</span>
+              <h3><BookOpen size={17} /> কয়েনের ইতিহাস</h3>
             </div>
             <select
               value={ledgerUserFilter}
@@ -907,9 +1275,9 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
       {tab === 'settings' && (
         <div className="admin-trees-stack">
           <div className="panel">
-            <span className="eyebrow">APP CONFIGURATION</span>
+            <span className="eyebrow">অ্যাপ সেটিংস</span>
             <h3><SlidersHorizontal size={17} /> সেটিংস ও টেস্ট অ্যাড কন্ট্রোল</h3>
-            <p className="muted">চেক-ইন (০.২৫ কয়েন), স্ক্র্যাচ চক্র ও কুইজ পুরস্কার (০.৫০ কয়েন) Firestore Rules দ্বারা সুরক্ষিত।</p>
+            <p className="muted">চেক-ইন (০.২৫ কয়েন), স্ক্র্যাচ চক্র ও কুইজ পুরস্কার (০.৫০ কয়েন) স্বয়ংক্রিয়ভাবে সুরক্ষিত থাকে।</p>
             <form onSubmit={saveRewardSettings} className="gc-form admin-form">
               <label><span>দৈনিক কুইজ লিমিট</span><input type="number" min={1} max={500} value={sQuizLimit} onChange={(e) => setSQuizLimit(e.target.value)} required /></label>
               <label><span>রূপান্তর হার (কয়েন প্রতি ৳১)</span><input type="number" min={1} max={100000} value={sRate} onChange={(e) => setSRate(e.target.value)} required /></label>
@@ -923,9 +1291,9 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
           </div>
 
           <div className="panel danger-zone-box">
-            <span className="eyebrow">PRE-LAUNCH CLEANUP</span>
+            <span className="eyebrow">চালুর আগের পরিচ্ছন্নতা</span>
             <h3><Trash2 size={17} /> রিয়েল লঞ্চের আগে টেস্ট কয়েন মুছুন</h3>
-            <p className="muted">এই বাটনে চাপ দিলে সকল ইউজারের বর্তমান কয়েন ব্যালেন্স শূন্য (০) হবে এবং লেজারে <code>test_reset</code> রেকর্ড যুক্ত হবে। আসল লঞ্চের আগে শুধু একবার ব্যবহার করুন।</p>
+            <p className="muted">এই বাটনে চাপ দিলে সকল ইউজারের বর্তমান কয়েন ব্যালেন্স শূন্য (০) হবে এবং রিসেটের রেকর্ড সংরক্ষিত হবে। আসল লঞ্চের আগে শুধু একবার ব্যবহার করুন।</p>
             <div className="action-cell" style={{ marginTop: 12 }}>
               {!confirmReset ? (
                 <button type="button" className="table-btn danger" onClick={() => setConfirmReset(true)}>
@@ -1019,6 +1387,462 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
           </div>
         </div>
       )}
+
+      {tab === 'walkinghub' && (
+        <div className="panel">
+          <div className="admin-card-head">
+            <h3><Footprints size={18} /> Walkinghub ব্যবহারকারী ও অস্বাভাবিক কার্যকলাপ</h3>
+            <div className="walk-admin-filters">
+              <button
+                type="button"
+                className={`table-btn ${!walkingOnlyFlagged ? 'ok' : ''}`}
+                onClick={() => setWalkingOnlyFlagged(false)}
+              >
+                সব ({bnInt(walkingUsers.length)})
+              </button>
+              <button
+                type="button"
+                className={`table-btn ${walkingOnlyFlagged ? 'danger' : ''}`}
+                onClick={() => setWalkingOnlyFlagged(true)}
+              >
+                অস্বাভাবিক ({bnInt(walkingUsers.filter((w) => w.isSuspicious || w.todayFlaggedCount > 0 || w.isBlocked).length)})
+              </button>
+            </div>
+          </div>
+          {loading ? (
+            <p className="muted-note">লোড হচ্ছে...</p>
+          ) : (() => {
+            const list = walkingOnlyFlagged
+              ? walkingUsers.filter((w) => w.isSuspicious || w.todayFlaggedCount > 0 || w.isBlocked)
+              : walkingUsers;
+            if (list.length === 0) {
+              return <p className="muted-note">কোনো Walkinghub রেকর্ড পাওয়া যায়নি।</p>;
+            }
+            return (
+              <div className="table-scroll">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>ব্যবহারকারী</th>
+                      <th>আজকের স্টেপ</th>
+                      <th>মোট স্টেপ</th>
+                      <th>ফিল্টার / সর্বোচ্চ গতি</th>
+                      <th>অবস্থা</th>
+                      <th>অ্যাকশন</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((w) => (
+                      <tr key={w.uid}>
+                        <td>
+                          <b>{w.userName}</b>
+                          <br />
+                          <small>{w.userEmail || w.uid.slice(0, 10)}</small>
+                        </td>
+                        <td>{bnInt(w.todaySteps)} / ১৫,০০০</td>
+                        <td>{bnInt(w.totalSteps)} (দাবি: {bnInt(w.claimedMilestones)})</td>
+                        <td>
+                          {bnInt(w.todayFlaggedCount)} বার · {bn(w.maxSpeedKmh)} কিমি/ঘ
+                        </td>
+                        <td>
+                          <span className={`status-badge ${w.isBlocked ? 'rejected' : w.isSuspicious ? 'pending' : 'approved'}`}>
+                            {w.isBlocked ? 'ব্লক করা' : w.isSuspicious ? 'অস্বাভাবিক' : 'স্বাভাবিক'}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="action-row">
+                            <button
+                              type="button"
+                              className={`table-btn ${w.isBlocked ? 'ok' : 'danger'}`}
+                              onClick={() => {
+                                void (async () => {
+                                  try {
+                                    await adminToggleWalkingBlock(w.uid, !w.isBlocked, w.isBlocked);
+                                    notify(!w.isBlocked ? `${w.userName}-কে Walkinghub থেকে ব্লক করা হয়েছে` : `${w.userName}-কে আনব্লক করা হয়েছে`);
+                                    await loadTab('walkinghub');
+                                  } catch (e) {
+                                    notify(e instanceof Error ? e.message : 'আপডেট ব্যর্থ');
+                                  }
+                                })();
+                              }}
+                            >
+                              {w.isBlocked ? 'আনব্লক করুন' : 'ব্লক করুন'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {tab === 'tv' && (() => {
+        const parsedCsv = tvCsvText.trim() ? parseTvCsv(tvCsvText) : { valid: [], errors: [] };
+        const hasStream = (c: TvChannel) => Boolean(c.verified && (c.youtubeEmbedUrl || c.streamUrl));
+        const verifiedCount = tvList.filter(hasStream).length;
+        const missingCount = tvList.filter((c) => !hasStream(c)).length;
+        const disabledCount = tvList.filter((c) => c.isEnabled === false).length;
+        const filteredTv = tvList.filter((c) => {
+          if (tvFilter === 'verified') return hasStream(c) && c.isEnabled !== false;
+          if (tvFilter === 'missing') return !hasStream(c);
+          if (tvFilter === 'disabled') return c.isEnabled === false;
+          return true;
+        });
+
+        const resetTvForm = () => {
+          setEditingTvId(null);
+          setTvTitle('');
+          setTvCategory(TV_CATEGORIES[0]);
+          setTvEmoji('📺');
+          setTvUrl('');
+          setTvEnabled(true);
+        };
+
+        const handleSaveTv = async (e: FormEvent) => {
+          e.preventDefault();
+          setTvBusy(true);
+          try {
+            await adminSaveTvChannel(editingTvId, {
+              title: tvTitle,
+              category: tvCategory,
+              emoji: tvEmoji,
+              youtubeUrl: tvUrl,
+              isEnabled: tvEnabled,
+            });
+            notify(editingTvId ? 'চ্যানেল আপডেট হয়েছে' : 'নতুন চ্যানেল যোগ হয়েছে');
+            resetTvForm();
+            await loadTab('tv');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'চ্যানেল সংরক্ষণ ব্যর্থ');
+          } finally {
+            setTvBusy(false);
+          }
+        };
+
+        const handleToggleTv = async (ch: TvChannel) => {
+          setTvBusy(true);
+          try {
+            await adminSaveTvChannel(ch.id, {
+              title: ch.title,
+              category: ch.category,
+              emoji: ch.emoji,
+              youtubeUrl: ch.streamUrl || ch.youtubeEmbedUrl || ch.channelId || '',
+              isEnabled: ch.isEnabled === false,
+            });
+            notify(`${ch.title} ${ch.isEnabled === false ? 'চালু' : 'বন্ধ'} করা হয়েছে`);
+            await loadTab('tv');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'আপডেট ব্যর্থ');
+          } finally {
+            setTvBusy(false);
+          }
+        };
+
+        const handleDeleteTv = async (ch: TvChannel) => {
+          setTvBusy(true);
+          try {
+            await adminDeleteTvChannel(ch.id);
+            notify(`${ch.title}-এর কাস্টম রেকর্ড মুছে ফেলা হয়েছে`);
+            if (editingTvId === ch.id) resetTvForm();
+            await loadTab('tv');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'মুছতে ব্যর্থ');
+          } finally {
+            setTvBusy(false);
+          }
+        };
+
+        const handleSeedVerifiedTv = async () => {
+          setTvBusy(true);
+          try {
+            const count = await adminSeedVerifiedTvChannels();
+            notify(`যাচাইকৃত ${bnInt(count)}টি YouTube ও ফ্রি IPTV চ্যানেল ডাটাবেসে সংরক্ষিত হয়েছে`);
+            await loadTab('tv');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'সিড ব্যর্থ হয়েছে');
+          } finally {
+            setTvBusy(false);
+          }
+        };
+
+        const handleImportCsv = async () => {
+          if (parsedCsv.valid.length === 0) {
+            notify('আমদানির জন্য কোনো বৈধ CSV সারি পাওয়া যায়নি।');
+            return;
+          }
+          setTvBusy(true);
+          try {
+            const count = await adminBulkImportTvChannels(parsedCsv.valid);
+            notify(`${bnInt(count)}টি চ্যানেল সফলভাবে আমদানি হয়েছে`);
+            setTvCsvText('');
+            await loadTab('tv');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'CSV আমদানি ব্যর্থ হয়েছে');
+          } finally {
+            setTvBusy(false);
+          }
+        };
+
+        const handleCsvFileUpload = (file: File | undefined) => {
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            setTvCsvText(String(reader.result || ''));
+          };
+          reader.readAsText(file, 'utf-8');
+        };
+
+        const handleDownloadSampleCsv = () => {
+          const sample = [
+            'title,category,url,emoji,enabled',
+            'FIFA+ Live,খেলা,https://d2w9q46ikgrcwx.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-of5cbk3sav3w5/v1/sysdata_s_p_a_fifa_7/samsungheadend_us/latest/main/hls/playlist.m3u8,⚽,true',
+            '24 Hour Free Movies,মুভি,https://d1j2u714xk898n.cloudfront.net/scheduler/scheduleMaster/145.m3u8,🎬,true',
+            'DW News English (IPTV),নিউজ,https://dwamdstream107.akamaized.net/hls/live/2017968/dwstream107/stream05/streamPlaylist.m3u8,🌍,true',
+            'Somoy TV,বাংলাদেশ,https://www.youtube.com/channel/UCxHoBXkY88Tb8z1Ssj6CWsQ/live,📺,true',
+          ].join('\n');
+          const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'greencity-tv-iptv-sample.csv';
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+
+        return (
+          <div className="tv-admin-wrap">
+            <div className="panel">
+              <div className="section-title">
+                <div>
+                  <span className="eyebrow">লাইভ টিভি ও ফ্রি IPTV ব্যবস্থাপনা</span>
+                  <h3><Tv size={18} style={{ verticalAlign: 'middle', marginRight: 6 }} /> YouTube ও ফ্রি IPTV চ্যানেল</h3>
+                  <small>যে চ্যানেলের যাচাইকৃত YouTube বা HTTPS .m3u8 IPTV লিংক নেই, সেটি সাধারণ ইউজারকে দেখানো হবে না। প্রতি ২০ মিনিট দেখলে ১ কয়েন (দিনে সর্বোচ্চ ৭২ কয়েন)।</small>
+                </div>
+                <button type="button" className="primary-btn" onClick={() => void handleSeedVerifiedTv()} disabled={tvBusy}>
+                  <Database size={15} /> যাচাইকৃত {bnInt(VERIFIED_TV_SEEDS.length)}টি চ্যানেল সিড করুন
+                </button>
+              </div>
+
+              <div className="tv-admin-stats">
+                <div><span>মোট তালিকা</span><strong>{bnInt(tvList.length)}</strong></div>
+                <div><span>যাচাইকৃত</span><strong>{bnInt(verifiedCount)}</strong></div>
+                <div><span>লিংক বাকি</span><strong>{bnInt(missingCount)}</strong></div>
+                <div><span>বন্ধ</span><strong>{bnInt(disabledCount)}</strong></div>
+              </div>
+
+              <form className="gc-form tv-admin-form" onSubmit={(e) => void handleSaveTv(e)}>
+                <h4>{editingTvId ? 'চ্যানেল সম্পাদনা করুন' : 'নতুন চ্যানেল যোগ করুন'}</h4>
+                <div className="form-grid-2">
+                  <label>
+                    চ্যানেলের নাম
+                    <input value={tvTitle} onChange={(e) => setTvTitle(e.target.value)} placeholder="যেমন: FIFA+ Live বা Independent TV" required />
+                  </label>
+                  <label>
+                    ক্যাটাগরি
+                    <select value={tvCategory} onChange={(e) => setTvCategory(e.target.value)}>
+                      {TV_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div className="form-grid-2">
+                  <label>
+                    YouTube লিংক/UC আইডি অথবা ফ্রি HTTPS .m3u8 IPTV লিংক
+                    <input
+                      value={tvUrl}
+                      onChange={(e) => setTvUrl(e.target.value)}
+                      placeholder="https://.../playlist.m3u8 অথবা youtube.com/channel/UC..."
+                    />
+                  </label>
+                  <label>
+                    আইকন ইমোজি
+                    <input value={tvEmoji} onChange={(e) => setTvEmoji(e.target.value)} placeholder="📺" maxLength={8} />
+                  </label>
+                </div>
+                <label className="tv-checkbox-row">
+                  <input type="checkbox" checked={tvEnabled} onChange={(e) => setTvEnabled(e.target.checked)} />
+                  <span>ইউজারদের জন্য চালু রাখুন (শুধু বৈধ YouTube বা HTTPS .m3u8 লিংক থাকলেই দেখাবে)</span>
+                </label>
+                <div className="action-row">
+                  <button type="submit" className="primary-btn" disabled={tvBusy}>
+                    <Plus size={15} /> {editingTvId ? 'আপডেট করুন' : 'সংরক্ষণ করুন'}
+                  </button>
+                  {editingTvId && (
+                    <button type="button" className="table-btn" onClick={resetTvForm}>বাতিল করুন</button>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            <div className="panel">
+              <div className="section-title">
+                <div>
+                  <span className="eyebrow">বাল্ক আপলোড</span>
+                  <h3><Upload size={17} style={{ verticalAlign: 'middle', marginRight: 6 }} /> CSV দিয়ে একসাথে চ্যানেল আমদানি</h3>
+                  <small>ফরম্যাট: <code>title,category,url,emoji,enabled</code> (YouTube লিংক ও HTTPS <code>.m3u8</code> IPTV উভয়ই চলবে)</small>
+                </div>
+                <button type="button" className="table-btn" onClick={handleDownloadSampleCsv}>
+                  <Download size={14} /> নমুনা CSV
+                </button>
+              </div>
+              <div className="tv-csv-tools">
+                <label className="table-btn tv-file-label">
+                  <Upload size={14} /> .csv ফাইল বেছে নিন
+                  <input type="file" accept=".csv,text/csv" onChange={(e) => handleCsvFileUpload(e.target.files?.[0])} hidden />
+                </label>
+              </div>
+              <textarea
+                className="tv-csv-textarea"
+                rows={5}
+                value={tvCsvText}
+                onChange={(e) => setTvCsvText(e.target.value)}
+                placeholder={'title,category,url,emoji,enabled\nMy Sport TV,খেলা,https://example.com/live/playlist.m3u8,⚽,true'}
+              />
+              {tvCsvText.trim() && (
+                <div className="tv-csv-preview">
+                  <div className="tv-csv-summary">
+                    <span className="status-badge approved">বৈধ সারি: {bnInt(parsedCsv.valid.length)}</span>
+                    {parsedCsv.errors.length > 0 && (
+                      <span className="status-badge rejected">ত্রুটি: {bnInt(parsedCsv.errors.length)}</span>
+                    )}
+                  </div>
+                  {parsedCsv.errors.length > 0 && (
+                    <ul className="tv-csv-errors">
+                      {parsedCsv.errors.slice(0, 6).map((err, i) => <li key={i}>{err}</li>)}
+                    </ul>
+                  )}
+                </div>
+              )}
+              <div className="action-row" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  disabled={tvBusy || parsedCsv.valid.length === 0}
+                  onClick={() => void handleImportCsv()}
+                >
+                  <Upload size={15} /> {bnInt(parsedCsv.valid.length)}টি চ্যানেল আমদানি করুন
+                </button>
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="section-title">
+                <div>
+                  <span className="eyebrow">সম্পূর্ণ তালিকা</span>
+                  <h3>সব চ্যানেল ({bnInt(filteredTv.length)})</h3>
+                </div>
+                <div className="walk-admin-filters">
+                  {([
+                    ['all', `সব (${bnInt(tvList.length)})`],
+                    ['verified', `চালু ও যাচাইকৃত (${bnInt(tvList.filter((c) => hasStream(c) && c.isEnabled !== false).length)})`],
+                    ['missing', `লিংক বাকি (${bnInt(missingCount)})`],
+                    ['disabled', `বন্ধ (${bnInt(disabledCount)})`],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`table-btn ${tvFilter === key ? 'ok' : ''}`}
+                      onClick={() => setTvFilter(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {loading ? (
+                <p className="muted-note">লোড হচ্ছে...</p>
+              ) : (
+                <div className="table-scroll">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>চ্যানেল</th>
+                        <th>ক্যাটাগরি / ধরন</th>
+                        <th>অবস্থা</th>
+                        <th>অ্যাকশন</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredTv.map((ch) => {
+                        const ready = hasStream(ch);
+                        const statusClass = ch.isEnabled === false
+                          ? 'rejected'
+                          : ready
+                            ? 'approved'
+                            : 'pending';
+                        const statusText = ch.isEnabled === false
+                          ? 'বন্ধ'
+                          : ready
+                            ? 'যাচাইকৃত ও চালু'
+                            : 'লিংক বাকি (লুকানো)';
+                        const isHls = ch.streamType === 'hls' || Boolean(ch.streamUrl && !ch.youtubeEmbedUrl);
+                        return (
+                          <tr key={ch.id}>
+                            <td>
+                              <b>{ch.emoji} {ch.title}</b>
+                              {ch.channelId && (
+                                <><br /><small>{ch.channelId}</small></>
+                              )}
+                              {!ch.channelId && ch.streamUrl && (
+                                <><br /><small>HTTPS .m3u8</small></>
+                              )}
+                            </td>
+                            <td>
+                              {ch.category}
+                              <br />
+                              <small>{ready ? (isHls ? 'ফ্রি IPTV' : 'YouTube') : '—'}</small>
+                            </td>
+                            <td><span className={`status-badge ${statusClass}`}>{statusText}</span></td>
+                            <td>
+                              <div className="action-row">
+                                <button
+                                  type="button"
+                                  className="table-btn"
+                                  onClick={() => {
+                                    setEditingTvId(ch.id);
+                                    setTvTitle(ch.title);
+                                    setTvCategory(ch.category);
+                                    setTvEmoji(ch.emoji);
+                                    setTvUrl(ch.streamUrl || ch.youtubeEmbedUrl || '');
+                                    setTvEnabled(ch.isEnabled !== false);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                >
+                                  সম্পাদনা
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`table-btn ${ch.isEnabled === false ? 'ok' : 'danger'}`}
+                                  disabled={tvBusy}
+                                  onClick={() => void handleToggleTv(ch)}
+                                >
+                                  {ch.isEnabled === false ? 'চালু করুন' : 'বন্ধ করুন'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="table-btn danger"
+                                  disabled={tvBusy}
+                                  onClick={() => void handleDeleteTv(ch)}
+                                  title="কাস্টম রেকর্ড মুছুন"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }

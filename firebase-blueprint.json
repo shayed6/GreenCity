@@ -45,7 +45,8 @@
           "enum": [
             "checkin", "scratch_reward", "quiz_reward",
             "tree_plant", "tree_water", "tree_harvest",
-            "referral_bonus", "donation_debit", "test_reset", "admin_adjustment"
+            "referral_bonus", "donation_debit", "test_reset", "admin_adjustment",
+            "walking_reward", "xp_convert", "tv_watch_reward"
           ]
         },
         "amountCents": { "type": "integer" },
@@ -306,6 +307,22 @@
         "isActive": { "type": "boolean" }
       },
       "required": ["title", "category", "emoji", "isLive", "isActive"]
+    },
+    "TvWatchSession": {
+      "title": "TvWatchSession",
+      "description": "Server-time-verified Live TV watch session awarding 1 coin (100 cents) per 20 real minutes (max 72/day).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "channelId": { "type": "string", "maxLength": 128 },
+        "sessionStartedAt": { "type": "string", "format": "date-time" },
+        "lastClaimedAt": { "type": "string", "format": "date-time" },
+        "claimedCount": { "type": "integer" },
+        "todayBdDay": { "type": "integer" },
+        "todayClaimedCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "channelId", "sessionStartedAt", "lastClaimedAt", "claimedCount", "todayBdDay", "todayClaimedCount", "updatedAt"]
     }
   },
   "firestore": {
@@ -315,7 +332,7 @@
     "/leaderboard/{uid}": { "schema": { "$ref": "#/entities/LeaderboardEntry" }, "description": "Public leaderboard without PII." },
     "/referral_codes/{code}": { "schema": { "$ref": "#/entities/ReferralCode" }, "description": "Code-to-UID index." },
     "/referrals/{friendUid}": { "schema": { "$ref": "#/entities/ReferralRecord" }, "description": "Single-use referral approval queue." },
-    "/monthly_shares/{monthKey}": { "schema": { "$ref": "#/entities/MonthlyShare" }, "description": "Immutable monthly 60% share history." },
+    "/monthly_shares/{monthKey}": { "schema": { "$ref": "#/entities/MonthlyShare" }, "description": "Immutable monthly 50/30/20 share history." },
     "/tree_species/{speciesId}": { "schema": { "$ref": "#/entities/TreeSpecies" }, "description": "Admin-managed tree species." },
     "/trees/{treeId}": { "schema": { "$ref": "#/entities/TreeRecord" }, "description": "Planted virtual/real trees." },
     "/quiz_questions/{questionId}": { "schema": { "$ref": "#/entities/QuizQuestion" }, "description": "Daily quiz bank." },
@@ -324,6 +341,7 @@
     "/donation_orgs/{orgId}": { "schema": { "$ref": "#/entities/DonationOrg" }, "description": "Donation organizations." },
     "/donations/{donationId}": { "schema": { "$ref": "#/entities/Donation" }, "description": "Donation receipts." },
     "/app_config/settings": { "schema": { "$ref": "#/entities/AppSettings" }, "description": "App settings and bonus limits." },
-    "/tv_channels/{channelId}": { "schema": { "$ref": "#/entities/TvChannel" }, "description": "Live TV channels." }
+    "/tv_channels/{channelId}": { "schema": { "$ref": "#/entities/TvChannel" }, "description": "Live TV channels." },
+    "/tv_watch_sessions/{uid}": { "schema": { "$ref": "#/entities/TvWatchSession" }, "description": "Server-time-verified Live TV 20-minute reward sessions." }
   }
 }
