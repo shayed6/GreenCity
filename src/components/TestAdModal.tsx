@@ -12,6 +12,11 @@ interface Props {
   loadTimeoutMs?: number;
   title?: string;
   isTestMode?: boolean;
+  loadingNote?: string;
+  playingNote?: string;
+  completionNote?: string;
+  safeNote?: string;
+  unlockButtonLabel?: string;
   onComplete: () => void;
   onCancel: (reason?: 'cancelled' | 'blocked' | 'timeout' | 'failed') => void;
   onGuardResult?: (result: AdGuardResult) => void;
@@ -23,6 +28,11 @@ export function TestAdModal({
   loadTimeoutMs = 5000,
   title = 'রিওয়ার্ডেড বিজ্ঞাপন (টেস্ট মোড)',
   isTestMode = true,
+  loadingNote = 'অ্যাড স্ক্রিপ্ট ও প্রদর্শন যাচাই করে নেওয়া হচ্ছে। লোড ব্যর্থ বা ব্লক হলে কয়েন দেওয়া হবে না।',
+  playingNote = 'সম্পূর্ণ শেষ হলে কয়েন আনলক হবে। মাঝে বন্ধ করলে কোনো কয়েন যোগ হবে না এবং দিনের স্ক্র্যাচ নষ্ট হবে না।',
+  completionNote = 'বিজ্ঞাপন পুরো শেষ হওয়ার সংকেত পাওয়া গেছে। এখন নিচের বাটনে ট্যাপ করে স্ক্র্যাচ কার্ড খুলুন।',
+  safeNote = 'আপনার দিনের স্ক্র্যাচ সংরক্ষিত আছে • অ্যাকাউন্ট বা আগের কয়েনে কোনো প্রভাব পড়বে না',
+  unlockButtonLabel = 'পুরস্কার আনলক করুন ও স্ক্র্যাচ করুন',
   onComplete,
   onCancel,
   onGuardResult,
@@ -172,10 +182,10 @@ export function TestAdModal({
           </h3>
 
           <p>
-            {phase === 'loading' && 'অ্যাড স্ক্রিপ্ট ও প্রদর্শন যাচাই করে নেওয়া হচ্ছে। লোড ব্যর্থ বা ব্লক হলে কয়েন দেওয়া হবে না।'}
-            {phase === 'playing' && 'সম্পূর্ণ শেষ হলে কয়েন আনলক হবে। মাঝে বন্ধ করলে কোনো কয়েন যোগ হবে না এবং দিনের স্ক্র্যাচ নষ্ট হবে না।'}
-            {phase === 'completed' && 'বিজ্ঞাপন পুরো শেষ হওয়ার সংকেত পাওয়া গেছে। এখন নিচের বাটনে ট্যাপ করে স্ক্র্যাচ কার্ড খুলুন।'}
-            {isErrorState && (errorMsg || 'কোনো কয়েন যোগ হয়নি। আপনার অ্যাকাউন্ট ব্যান হবে না, আগের কয়েনও কাটা হবে না এবং দিনের স্ক্র্যাচ নষ্ট হয়নি।')}
+            {phase === 'loading' && loadingNote}
+            {phase === 'playing' && playingNote}
+            {phase === 'completed' && completionNote}
+            {isErrorState && (errorMsg || 'কোনো কয়েন যোগ হয়নি। আপনার অ্যাকাউন্ট ব্যান হবে না এবং আগের কয়েনও কাটা হবে না।')}
           </p>
 
           {phase === 'playing' && (
@@ -200,7 +210,7 @@ export function TestAdModal({
 
           {isErrorState && (
             <div className="test-ad-safe-note">
-              আপনার দিনের স্ক্র্যাচ সংরক্ষিত আছে • অ্যাকাউন্ট বা আগের কয়েনে কোনো প্রভাব পড়বে না
+              {safeNote}
             </div>
           )}
         </div>
@@ -208,7 +218,7 @@ export function TestAdModal({
         <div className="test-ad-actions">
           {phase === 'completed' && adVerifiedSignal && (
             <button type="button" className="primary-btn full" onClick={handleUnlock}>
-              <CheckCircle2 size={16} /> পুরস্কার আনলক করুন ও স্ক্র্যাচ করুন
+              <CheckCircle2 size={16} /> {unlockButtonLabel}
             </button>
           )}
           {phase === 'loading' && (

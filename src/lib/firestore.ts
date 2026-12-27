@@ -18,6 +18,7 @@ import {
 } from 'firebase/firestore';
 import {
   ADMIN_EMAIL,
+  getFirebaseClientInfo,
   getFirestoreDb,
   handleFirestoreError,
   isFirebaseClientConfigured,
@@ -34,7 +35,13 @@ import {
   VERIFIED_TV_SEEDS,
   type ParsedTvCsvRow,
 } from '../data/tvCatalog';
+import type { ParsedQuizInput } from '../data/quizParser';
 import {
+  BONUS_AD_COOLDOWN_SECONDS,
+  BONUS_AD_DAILY_LIMIT,
+  BONUS_AD_REWARD_CENTS,
+  QUIZ_DAILY_LIMIT,
+  QUIZ_REWARD_CENTS,
   REFERRAL_BONUS_CENTS,
   REFERRAL_THRESHOLD_CENTS,
   SCRATCH_CYCLE_CENTS,
@@ -201,6 +208,13 @@ function mapUserDoc(uid: string, d: DocumentData, fbUser?: FirebaseUser | null):
     scratchIndex: Number(d.scratchIndex || 0) % 10,
     lastScratchDay: Number(d.lastScratchDay || 0),
     lastScratchDate: String(d.lastScratchDate || ''),
+    bonusDay: Math.max(0, Math.round(Number(d.bonusDay || 0))),
+    bonusCount: Math.max(0, Math.round(Number(d.bonusCount || 0))),
+    lastBonusAtMs: d.lastBonusAt instanceof Timestamp
+      ? d.lastBonusAt.toMillis()
+      : d.lastBonusAt
+        ? Date.parse(tsToIso(d.lastBonusAt)) || null
+        : null,
     quizCorrectTotal: Number(d.quizCorrectTotal || 0),
     isBanned: Boolean(d.isBanned),
     createdAt: tsToIso(d.createdAt),
@@ -512,7 +526,46 @@ export async function ensureUserProfile(
   return { user, summary };
 }
 
+async function assertEmailVerifiedFresh(fbUser: FirebaseUser, actionLabel: string): Promise<void> {
+  if (!fbUser.emailVerified) {
+    try {
+      await fbUser.reload();
+      await fbUser.getIdToken(true);
+    } catch {
+      // ignore reload network failure; fall through to friendly message below
+    }
+  }
+  if (!fbUser.emailVerified) {
+    throw new Error(`${actionLabel} করতে আগে আপনার ইমেইল ভেরিফাই করুন (ভেরিফাই করে "রিফ্রেশ" বা পুনরায় লগইন করুন)।`);
+  }
+}
+
+function findInvalidUserShapeFields(u: DocumentData): string[] {
+  const issues: string[] = [];
+  const isInt = (v: unknown) => typeof v === 'number' && Number.isInteger(v);
+  if (typeof u.uid !== 'string' || u.uid.length > 128) issues.push('uid');
+  if (typeof u.email !== 'string' || u.email.length > 160) issues.push('email');
+  if (typeof u.name !== 'string' || u.name.length < 1 || u.name.length > 80) issues.push('name');
+  if (typeof u.referralCode !== 'string' || !/^[A-Z0-9]{6,16}$/.test(u.referralCode)) issues.push('referralCode');
+  if (!isInt(u.coinCents) || (u.coinCents as number) < 0) issues.push('coinCents');
+  if (!isInt(u.totalEarnedCents) || (u.totalEarnedCents as number) < 0) issues.push('totalEarnedCents');
+  if (!isInt(u.bdtPaisa) || (u.bdtPaisa as number) < 0) issues.push('bdtPaisa');
+  if (!isInt(u.checkinStreak) || (u.checkinStreak as number) < 0) issues.push('checkinStreak');
+  if (!isInt(u.lastCheckinDay) || (u.lastCheckinDay as number) < 0) issues.push('lastCheckinDay');
+  if (typeof u.lastCheckinDate !== 'string' || u.lastCheckinDate.length > 10) issues.push('lastCheckinDate');
+  if (!isInt(u.scratchIndex) || (u.scratchIndex as number) < 0 || (u.scratchIndex as number) > 9) issues.push('scratchIndex');
+  if (!isInt(u.lastScratchDay) || (u.lastScratchDay as number) < 0) issues.push('lastScratchDay');
+  if (typeof u.lastScratchDate !== 'string' || u.lastScratchDate.length > 10) issues.push('lastScratchDate');
+  if (!isInt(u.quizCorrectTotal) || (u.quizCorrectTotal as number) < 0) issues.push('quizCorrectTotal');
+  if (typeof u.lastLedgerId !== 'string' || u.lastLedgerId.length > 128) issues.push('lastLedgerId');
+  if (!isInt(u.lastLedgerDeltaCents)) issues.push('lastLedgerDeltaCents');
+  if (typeof u.isBanned !== 'boolean') issues.push('isBanned');
+  if (!u.createdAt) issues.push('createdAt');
+  return issues;
+}
+
 export async function claimDailyCheckin(fbUser: FirebaseUser): Promise<{ reward: number; streak: number }> {
+  await assertEmailVerifiedFresh(fbUser, 'ডেইলি চেক-ইন');
   const db = requireDb();
   const uid = fbUser.uid;
   const settings = await loadAppSettingsRaw();
@@ -523,14 +576,20 @@ export async function claimDailyCheckin(fbUser: FirebaseUser): Promise<{ reward:
   try {
     return await runTransaction(db, async (tx) => {
       const userRef = doc(db, 'users', uid);
-      const userSnap = await tx.get(userRef);
+      const ledgerRef = doc(db, 'users', uid, 'ledger', ledgerId);
+      const [userSnap, ledgerSnap] = await Promise.all([tx.get(userRef), tx.get(ledgerRef)]);
       if (!userSnap.exists()) throw new Error('ব্যবহারকারীর প্রোফাইল পাওয়া যায়নি।');
       const u = userSnap.data();
       if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
 
       const lastDay = Math.round(Number(u.lastCheckinDay || 0));
-      if (lastDay >= bdDay) {
+      if (lastDay >= bdDay || ledgerSnap.exists()) {
         throw new Error('আজকের চেক-ইন ইতিমধ্যেই সম্পন্ন হয়েছে। কাল আসুন।');
+      }
+
+      const badFields = findInvalidUserShapeFields(u);
+      if (badFields.length > 0) {
+        throw new Error(`প্রোফাইলের পুরনো ডেটা আপডেট করা দরকার (অসম্পূর্ণ ফিল্ড: ${badFields.join(', ')})।`);
       }
 
       const delta = 25; // strictly 0.25 coin enforced by Firestore Rules
@@ -554,7 +613,7 @@ export async function claimDailyCheckin(fbUser: FirebaseUser): Promise<{ reward:
         updatedAt: serverTimestamp(),
       });
 
-      tx.set(doc(db, 'users', uid, 'ledger', ledgerId), {
+      tx.set(ledgerRef, {
         uid,
         entryType: 'checkin',
         amountCents: delta,
@@ -589,6 +648,7 @@ export async function claimDailyScratch(
   if (!adCompleted) {
     throw new Error('পুরস্কার পেতে বিজ্ঞাপনটি সম্পূর্ণ শেষ পর্যন্ত দেখতে হবে।');
   }
+  await assertEmailVerifiedFresh(fbUser, 'লাকি স্ক্র্যাচ');
   const db = requireDb();
   const uid = fbUser.uid;
   const settings = await loadAppSettingsRaw();
@@ -599,14 +659,20 @@ export async function claimDailyScratch(
   try {
     return await runTransaction(db, async (tx) => {
       const userRef = doc(db, 'users', uid);
-      const userSnap = await tx.get(userRef);
+      const ledgerRef = doc(db, 'users', uid, 'ledger', ledgerId);
+      const [userSnap, ledgerSnap] = await Promise.all([tx.get(userRef), tx.get(ledgerRef)]);
       if (!userSnap.exists()) throw new Error('ব্যবহারকারীর প্রোফাইল পাওয়া যায়নি।');
       const u = userSnap.data();
       if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
 
       const lastScratchDay = Math.round(Number(u.lastScratchDay || 0));
-      if (lastScratchDay >= bdDay) {
+      if (lastScratchDay >= bdDay || ledgerSnap.exists()) {
         throw new Error('কাল আসুন');
+      }
+
+      const badFields = findInvalidUserShapeFields(u);
+      if (badFields.length > 0) {
+        throw new Error(`প্রোফাইলের পুরনো ডেটা আপডেট করা দরকার (অসম্পূর্ণ ফিল্ড: ${badFields.join(', ')})।`);
       }
 
       const scratchIndexBefore = Math.round(Number(u.scratchIndex || 0)) % 10;
@@ -628,7 +694,7 @@ export async function claimDailyScratch(
         updatedAt: serverTimestamp(),
       });
 
-      tx.set(doc(db, 'users', uid, 'ledger', ledgerId), {
+      tx.set(ledgerRef, {
         uid,
         entryType: 'scratch_reward',
         amountCents: delta,
@@ -658,47 +724,280 @@ export async function claimDailyScratch(
   }
 }
 
-export async function getNextQuizQuestion(uid: string): Promise<{
-  question: QuizQuestion | null;
-  answeredToday: number;
-  dailyLimit: number;
-  completed: boolean;
-}> {
+export async function claimBonusAd(
+  fbUser: FirebaseUser,
+  adCompleted: boolean
+): Promise<{ reward: number; rewardCents: number; bonusDay: number; bonusCount: number; lastBonusAtMs: number }> {
+  if (!adCompleted) {
+    throw new Error('কয়েন পেতে বিজ্ঞাপনটি সম্পূর্ণ শেষ পর্যন্ত দেখতে হবে।');
+  }
+  await assertEmailVerifiedFresh(fbUser, 'বোনাস অ্যাড');
   const db = requireDb();
+  const uid = fbUser.uid;
   const settings = await loadAppSettingsRaw();
   const bdDay = bdDayNow();
 
   try {
-    const [qSnap, attSnap] = await Promise.all([
-      getDocs(query(collection(db, 'quiz_questions'), where('isActive', '==', true))),
-      getDocs(query(collection(db, 'quiz_attempts'), where('uid', '==', uid), where('bdDay', '==', bdDay))),
+    return await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', uid);
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) throw new Error('ব্যবহারকারীর প্রোফাইল পাওয়া যায়নি।');
+      const u = userSnap.data();
+      if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+
+      const badFields = findInvalidUserShapeFields(u);
+      if (badFields.length > 0) {
+        throw new Error(`প্রোফাইলের পুরনো ডেটা আপডেট করা দরকার (অসম্পূর্ণ ফিল্ড: ${badFields.join(', ')})।`);
+      }
+
+      const existingBonusDay = Math.round(Number(u.bonusDay || 0));
+      const existingBonusCount = Math.round(Number(u.bonusCount || 0));
+      const nextBonusCount = existingBonusDay === bdDay ? existingBonusCount + 1 : 1;
+
+      if (nextBonusCount > BONUS_AD_DAILY_LIMIT) {
+        throw new Error('আজকের ৫টি বোনাস অ্যাড সম্পন্ন হয়েছে। কাল আবার আসুন।');
+      }
+
+      if (u.lastBonusAt instanceof Timestamp) {
+        const elapsedMs = Date.now() - u.lastBonusAt.toMillis();
+        const cooldownMs = BONUS_AD_COOLDOWN_SECONDS * 1000;
+        if (elapsedMs < cooldownMs) {
+          const remainSec = Math.ceil((cooldownMs - elapsedMs) / 1000);
+          const mins = Math.floor(remainSec / 60);
+          const secs = remainSec % 60;
+          throw new Error(`পরের বোনাস অ্যাডের জন্য আরও ${mins} মিনিট ${secs} সেকেন্ড অপেক্ষা করুন।`);
+        }
+      }
+
+      const delta = BONUS_AD_REWARD_CENTS; // strictly 100 cents = 1 coin
+      const ledgerId = `bonus_${bdDay}_${nextBonusCount}`;
+      const nextCoinCents = Math.round(Number(u.coinCents || 0)) + delta;
+      const nextTotalEarned = Math.round(Number(u.totalEarnedCents || 0)) + delta;
+      const quizCorrectTotal = Math.round(Number(u.quizCorrectTotal || 0));
+      const safeName = String(u.name || 'Green Member').trim().slice(0, 80) || 'Green Member';
+
+      tx.update(userRef, {
+        coinCents: nextCoinCents,
+        totalEarnedCents: nextTotalEarned,
+        bonusDay: bdDay,
+        bonusCount: nextBonusCount,
+        lastBonusAt: serverTimestamp(),
+        lastLedgerId: ledgerId,
+        lastLedgerDeltaCents: delta,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'users', uid, 'ledger', ledgerId), {
+        uid,
+        entryType: 'bonus_ad',
+        amountCents: delta,
+        balanceAfterCents: nextCoinCents,
+        bdDay,
+        adCompleted: true,
+        isTest: Boolean(settings.testAdsEnabled),
+        refType: 'bonus_ad',
+        refId: `${bdDay}_${nextBonusCount}`,
+        note: `বোনাস অ্যাড পুরস্কার (${nextBonusCount}/৫${settings.testAdsEnabled ? ' • টেস্ট' : ''})`,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'leaderboard', uid), {
+        uid,
+        name: safeName,
+        coinCents: nextCoinCents,
+        quizCorrectTotal,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        reward: centsToNum(delta),
+        rewardCents: delta,
+        bonusDay: bdDay,
+        bonusCount: nextBonusCount,
+        lastBonusAtMs: Date.now(),
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/ledger/bonus_${bdDay}`);
+  }
+}
+
+const QUIZ_BANK_CACHE_KEY = 'gc_quiz_bank_cache_v1';
+const QUIZ_BANK_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes to minimize Firestore list reads
+
+interface CachedQuizBank {
+  fetchedAt: number;
+  questions: QuizQuestion[];
+}
+
+let memoryQuizBank: CachedQuizBank | null = null;
+const memoryAnsweredToday = new Map<string, Set<string>>();
+
+function quizAttemptsMemKey(uid: string, bdDay: number): string {
+  return `${uid}_${bdDay}`;
+}
+
+function quizCursorKey(uid: string): string {
+  return `gc_quiz_cursor_${uid}`;
+}
+
+function readQuizCursor(uid: string): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const n = Number(window.localStorage.getItem(quizCursorKey(uid)) || 0);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeQuizCursor(uid: string, nextCursor: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(quizCursorKey(uid), String(Math.max(0, Math.floor(nextCursor))));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function invalidateQuizCache(): void {
+  memoryQuizBank = null;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(QUIZ_BANK_CACHE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+async function loadApprovedQuizBankCached(forceRefresh = false): Promise<QuizQuestion[]> {
+  const now = Date.now();
+  if (!forceRefresh && memoryQuizBank && now - memoryQuizBank.fetchedAt < QUIZ_BANK_CACHE_TTL_MS) {
+    return memoryQuizBank.questions;
+  }
+  if (!forceRefresh && typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(QUIZ_BANK_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CachedQuizBank;
+        if (parsed && Array.isArray(parsed.questions) && now - Number(parsed.fetchedAt || 0) < QUIZ_BANK_CACHE_TTL_MS) {
+          memoryQuizBank = parsed;
+          return parsed.questions;
+        }
+      }
+    } catch {
+      // ignore malformed cache
+    }
+  }
+
+  const db = requireDb();
+  const qSnap = await getDocs(query(collection(db, 'quiz_questions'), where('isActive', '==', true)));
+  const questions: QuizQuestion[] = qSnap.docs
+    .map((ds) => {
+      const d = ds.data();
+      return {
+        id: ds.id,
+        category: String(d.category || 'পরিবেশ'),
+        question: String(d.question || ''),
+        options: Array.isArray(d.options) ? d.options.map(String) : [],
+      };
+    })
+    .filter((q) => q.question.length >= 3 && q.options.length === 4)
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  const payload: CachedQuizBank = { fetchedAt: now, questions };
+  memoryQuizBank = payload;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(QUIZ_BANK_CACHE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore quota errors
+    }
+  }
+  return questions;
+}
+
+async function loadAnsweredTodayCached(uid: string, bdDay: number, forceRefresh = false): Promise<Set<string>> {
+  const key = quizAttemptsMemKey(uid, bdDay);
+  const existing = memoryAnsweredToday.get(key);
+  if (!forceRefresh && existing) {
+    return existing;
+  }
+  const db = requireDb();
+  const attSnap = await getDocs(
+    query(collection(db, 'quiz_attempts'), where('uid', '==', uid), where('bdDay', '==', bdDay))
+  );
+  const set = new Set<string>();
+  attSnap.forEach((ds) => {
+    const qid = String(ds.data().questionId || '');
+    if (qid) set.add(qid);
+  });
+  memoryAnsweredToday.set(key, set);
+  return set;
+}
+
+export async function getNextQuizQuestion(
+  uid: string,
+  options?: { forceRefresh?: boolean }
+): Promise<{
+  question: QuizQuestion | null;
+  answeredToday: number;
+  dailyLimit: number;
+  completed: boolean;
+  bankSize: number;
+  allBankDoneToday: boolean;
+}> {
+  const bdDay = bdDayNow();
+  const forceRefresh = Boolean(options?.forceRefresh);
+
+  try {
+    const [settings, bank, answered] = await Promise.all([
+      loadAppSettingsRaw(),
+      loadApprovedQuizBankCached(forceRefresh),
+      loadAnsweredTodayCached(uid, bdDay, forceRefresh),
     ]);
+    const dailyLimit = Math.min(QUIZ_DAILY_LIMIT, Math.max(1, settings.quizDailyLimit || QUIZ_DAILY_LIMIT));
 
-    const answered = new Set<string>();
-    attSnap.forEach((ds) => answered.add(String(ds.data().questionId || '')));
-
-    if (answered.size >= settings.quizDailyLimit) {
-      return { question: null, answeredToday: answered.size, dailyLimit: settings.quizDailyLimit, completed: true };
+    if (answered.size >= dailyLimit) {
+      return {
+        question: null,
+        answeredToday: answered.size,
+        dailyLimit,
+        completed: true,
+        bankSize: bank.length,
+        allBankDoneToday: false,
+      };
     }
 
+    if (bank.length === 0) {
+      return {
+        question: null,
+        answeredToday: answered.size,
+        dailyLimit,
+        completed: true,
+        bankSize: 0,
+        allBankDoneToday: false,
+      };
+    }
+
+    const startIdx = readQuizCursor(uid) % bank.length;
     let nextQ: QuizQuestion | null = null;
-    qSnap.forEach((ds) => {
-      if (!nextQ && !answered.has(ds.id)) {
-        const d = ds.data();
-        nextQ = {
-          id: ds.id,
-          category: String(d.category || 'পরিবেশ'),
-          question: String(d.question || ''),
-          options: Array.isArray(d.options) ? d.options.map(String) : [],
-        };
+    for (let offset = 0; offset < bank.length; offset++) {
+      const candidate = bank[(startIdx + offset) % bank.length];
+      if (!answered.has(candidate.id)) {
+        nextQ = candidate;
+        break;
       }
-    });
+    }
 
     return {
       question: nextQ,
       answeredToday: answered.size,
-      dailyLimit: settings.quizDailyLimit,
+      dailyLimit,
       completed: !nextQ,
+      bankSize: bank.length,
+      allBankDoneToday: !nextQ && bank.length > 0 && answered.size < dailyLimit,
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'quiz_questions');
@@ -709,44 +1008,109 @@ export async function submitQuizAnswer(
   fbUser: FirebaseUser,
   questionId: string,
   selectedIndex: number
-): Promise<{ isCorrect: boolean; correctIndex: number; explanation: string; reward: number }> {
+): Promise<{ isCorrect: boolean; correctIndex: number; explanation: string; reward: number; answeredToday: number }> {
   const db = requireDb();
   const uid = fbUser.uid;
+  await assertEmailVerifiedFresh(fbUser, 'কুইজ');
+  const safeIdx = Math.round(selectedIndex);
+  if (safeIdx < 0 || safeIdx > 3) {
+    throw new Error('অবৈধ উত্তর নির্বাচন করা হয়েছে।');
+  }
+
   const settings = await loadAppSettingsRaw();
   const bdDay = bdDayNow();
   const attemptId = `${uid}_${questionId}_${bdDay}`;
   const ledgerId = `quiz_${questionId}_${bdDay}`;
 
+  // Step 1: Atomically create quiz_attempts/{uid}_{questionId}_{bdDay} + update users/{uid} (Action J)
+  let nextAttemptsToday = 1;
   try {
-    return await runTransaction(db, async (tx) => {
-      const qRef = doc(db, 'quiz_questions', questionId);
+    nextAttemptsToday = await runTransaction(db, async (tx) => {
       const attRef = doc(db, 'quiz_attempts', attemptId);
       const userRef = doc(db, 'users', uid);
 
-      const [qSnap, attSnap, userSnap] = await Promise.all([tx.get(qRef), tx.get(attRef), tx.get(userRef)]);
-      if (!qSnap.exists()) throw new Error('প্রশ্নটি পাওয়া যায়নি।');
-      if (attSnap.exists()) throw new Error('এই প্রশ্নের উত্তর আজ ইতিমধ্যেই জমা দেওয়া হয়েছে।');
-      if (!userSnap.exists()) throw new Error('প্রোফাইল পাওয়া যায়নি।');
+      const [attSnap, userSnap] = await Promise.all([tx.get(attRef), tx.get(userRef)]);
+      if (attSnap.exists()) {
+        throw new Error('এই প্রশ্নের উত্তর আজ ইতিমধ্যেই জমা দেওয়া হয়েছে।');
+      }
+      if (!userSnap.exists()) {
+        throw new Error('প্রোফাইল পাওয়া যায়নি।');
+      }
 
-      const q = qSnap.data();
       const u = userSnap.data();
       if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
 
-      const correctIndex = Number(q.correctIndex || 0);
-      const isCorrect = selectedIndex === correctIndex;
-      const rewardCents = isCorrect ? 50 : 0; // strictly 0.50 coin enforced by Rules
+      const prevQuizDay = Math.round(Number(u.quizDay || 0));
+      const prevAttempts = Math.round(Number(u.quizAttemptsToday || 0));
+      const attempts = prevQuizDay === bdDay ? prevAttempts + 1 : 1;
+      if (attempts > QUIZ_DAILY_LIMIT) {
+        throw new Error('আজকের সর্বোচ্চ ১০০টি কুইজ সম্পন্ন হয়েছে।');
+      }
 
       tx.set(attRef, {
         uid,
         questionId,
         bdDay,
-        selectedIndex,
-        isCorrect,
-        rewardCents,
+        selectedIndex: safeIdx,
         createdAt: serverTimestamp(),
       });
 
-      if (isCorrect) {
+      tx.update(userRef, {
+        quizDay: bdDay,
+        quizAttemptsToday: attempts,
+        lastAttemptId: attemptId,
+        updatedAt: serverTimestamp(),
+      });
+
+      return attempts;
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `quiz_attempts/${attemptId}`);
+  }
+
+  // Update local answered set & bank cursor immediately so next load uses 0 extra list reads
+  const memKey = quizAttemptsMemKey(uid, bdDay);
+  const memSet = memoryAnsweredToday.get(memKey) || new Set<string>();
+  memSet.add(questionId);
+  memoryAnsweredToday.set(memKey, memSet);
+  if (memoryQuizBank && memoryQuizBank.questions.length > 0) {
+    const idx = memoryQuizBank.questions.findIndex((q) => q.id === questionId);
+    if (idx >= 0) {
+      writeQuizCursor(uid, (idx + 1) % memoryQuizBank.questions.length);
+    }
+  }
+
+  // Step 2: Now that quiz_attempts/{attemptId} exists, Rules allow reading quiz_answers/{questionId}
+  let correctIndex = 0;
+  let explanation = '';
+  try {
+    const ansSnap = await getDoc(doc(db, 'quiz_answers', questionId));
+    if (!ansSnap.exists()) {
+      throw new Error('এই প্রশ্নের উত্তর এখনো অ্যাডমিন যোগ করেননি।');
+    }
+    const ans = ansSnap.data();
+    correctIndex = Number(ans.correctIndex ?? 0);
+    explanation = String(ans.explanation || '');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `quiz_answers/${questionId}`);
+  }
+
+  const isCorrect = safeIdx === correctIndex;
+  const rewardCents = isCorrect ? QUIZ_REWARD_CENTS : 0; // strictly 0.50 coin verified by Rules
+
+  // Step 3: If answer matches quiz_answers/{questionId}, award 0.50 coin atomically (Action D + ledger + leaderboard)
+  if (isCorrect) {
+    try {
+      await runTransaction(db, async (tx) => {
+        const userRef = doc(db, 'users', uid);
+        const ledgerRef = doc(db, 'users', uid, 'ledger', ledgerId);
+        const [userSnap, ledgerSnap] = await Promise.all([tx.get(userRef), tx.get(ledgerRef)]);
+        if (ledgerSnap.exists()) return; // already rewarded once today for this question
+        if (!userSnap.exists()) throw new Error('প্রোফাইল পাওয়া যায়নি।');
+
+        const u = userSnap.data();
+        if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+
         const nextCoinCents = Math.round(Number(u.coinCents || 0)) + rewardCents;
         const nextTotalEarned = Math.round(Number(u.totalEarnedCents || 0)) + rewardCents;
         const nextQuizTotal = Math.round(Number(u.quizCorrectTotal || 0)) + 1;
@@ -761,7 +1125,7 @@ export async function submitQuizAnswer(
           updatedAt: serverTimestamp(),
         });
 
-        tx.set(doc(db, 'users', uid, 'ledger', ledgerId), {
+        tx.set(ledgerRef, {
           uid,
           entryType: 'quiz_reward',
           amountCents: rewardCents,
@@ -781,18 +1145,19 @@ export async function submitQuizAnswer(
           quizCorrectTotal: nextQuizTotal,
           updatedAt: serverTimestamp(),
         });
-      }
-
-      return {
-        isCorrect,
-        correctIndex,
-        explanation: String(q.explanation || ''),
-        reward: centsToNum(rewardCents),
-      };
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `quiz_attempts/${attemptId}`);
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/ledger/${ledgerId}`);
+    }
   }
+
+  return {
+    isCorrect,
+    correctIndex,
+    explanation,
+    reward: centsToNum(rewardCents),
+    answeredToday: Math.max(memSet.size, nextAttemptsToday),
+  };
 }
 
 export async function listTreeSpecies(activeOnly = true): Promise<TreeSpecies[]> {
@@ -2310,19 +2675,34 @@ export async function adminReviewRedemption(
 export async function adminListQuiz(): Promise<AdminQuizQuestion[]> {
   const db = requireDb();
   try {
-    const snap = await getDocs(collection(db, 'quiz_questions'));
-    return snap.docs.map((ds) => {
-      const d = ds.data();
-      return {
-        id: ds.id,
-        category: String(d.category || ''),
-        question: String(d.question || ''),
-        options: Array.isArray(d.options) ? d.options.map(String) : [],
-        correctIndex: Number(d.correctIndex || 0),
-        explanation: String(d.explanation || ''),
-        isActive: d.isActive !== false,
-      };
+    const [qSnap, aSnap] = await Promise.all([
+      getDocs(collection(db, 'quiz_questions')),
+      getDocs(collection(db, 'quiz_answers')),
+    ]);
+    const ansMap = new Map<string, { correctIndex: number; explanation: string }>();
+    aSnap.forEach((ds) => {
+      const ad = ds.data();
+      ansMap.set(ds.id, {
+        correctIndex: Math.max(0, Math.min(3, Math.round(Number(ad.correctIndex ?? 0)))),
+        explanation: String(ad.explanation || ''),
+      });
     });
+
+    return qSnap.docs
+      .map((ds) => {
+        const d = ds.data();
+        const ans = ansMap.get(ds.id);
+        return {
+          id: ds.id,
+          category: String(d.category || ''),
+          question: String(d.question || ''),
+          options: Array.isArray(d.options) ? d.options.map(String) : [],
+          correctIndex: ans ? ans.correctIndex : Number(d.correctIndex ?? 0),
+          explanation: ans ? ans.explanation : String(d.explanation || ''),
+          isActive: d.isActive === true,
+        };
+      })
+      .sort((a, b) => Number(a.isActive) - Number(b.isActive) || a.id.localeCompare(b.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'quiz_questions');
   }
@@ -2334,27 +2714,112 @@ export async function adminAddQuiz(input: {
   options: string[];
   correctIndex: number;
   explanation: string;
-}): Promise<void> {
+  isActive?: boolean;
+}): Promise<string> {
   const db = requireDb();
   const id = generateId('q');
+  const category = input.category.trim().slice(0, 60) || 'সাধারণ জ্ঞান';
+  const question = input.question.trim().slice(0, 300);
+  const options = input.options.map((o) => o.trim()).slice(0, 4);
+  const correctIndex = Math.max(0, Math.min(3, Math.round(input.correctIndex)));
+  const explanation = input.explanation.trim().slice(0, 300);
+  const isActive = Boolean(input.isActive); // unapproved until admin explicitly approves
+
   try {
-    await setDoc(doc(db, 'quiz_questions', id), {
-      category: input.category.trim().slice(0, 60),
-      question: input.question.trim().slice(0, 300),
-      options: input.options.map((o) => o.trim()),
-      correctIndex: Math.max(0, Math.min(3, Math.round(input.correctIndex))),
-      explanation: input.explanation.trim().slice(0, 300),
-      isActive: true,
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'quiz_questions', id), {
+      category,
+      question,
+      options,
+      isActive,
     });
+    batch.set(doc(db, 'quiz_answers', id), {
+      correctIndex,
+      explanation,
+    });
+    await batch.commit();
+    invalidateQuizCache();
+    return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `quiz_questions/${id}`);
+  }
+}
+
+export async function adminBulkImportQuizzes(
+  items: ParsedQuizInput[],
+  approveImmediately = false
+): Promise<{ imported: number }> {
+  const db = requireDb();
+  if (items.length === 0) return { imported: 0 };
+
+  const CHUNK_SIZE = 180; // 180 * 2 writes = 360 ops (safely under Firestore 500-op batch limit)
+  try {
+    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+      const slice = items.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      slice.forEach((item, offset) => {
+        const id = `q_${Date.now().toString(36)}_${(i + offset).toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        batch.set(doc(db, 'quiz_questions', id), {
+          category: item.category.trim().slice(0, 60) || 'সাধারণ জ্ঞান',
+          question: item.question.trim().slice(0, 300),
+          options: item.options.map((o) => o.trim()).slice(0, 4),
+          isActive: Boolean(approveImmediately),
+        });
+        batch.set(doc(db, 'quiz_answers', id), {
+          correctIndex: Math.max(0, Math.min(3, Math.round(item.correctIndex))),
+          explanation: item.explanation.trim().slice(0, 300),
+        });
+      });
+      await batch.commit();
+    }
+    invalidateQuizCache();
+    return { imported: items.length };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'quiz_questions/bulk_import');
+  }
+}
+
+export async function adminSetQuizApproval(
+  questions: AdminQuizQuestion[],
+  isActive: boolean
+): Promise<number> {
+  const db = requireDb();
+  if (questions.length === 0) return 0;
+
+  const CHUNK_SIZE = 200; // 2 writes each (ensure quiz_answers doc is clean too)
+  try {
+    for (let i = 0; i < questions.length; i += CHUNK_SIZE) {
+      const slice = questions.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const q of slice) {
+        batch.set(doc(db, 'quiz_questions', q.id), {
+          category: q.category.trim().slice(0, 60) || 'সাধারণ জ্ঞান',
+          question: q.question.trim().slice(0, 300),
+          options: q.options.map((o) => o.trim()).slice(0, 4),
+          isActive: Boolean(isActive),
+        });
+        batch.set(doc(db, 'quiz_answers', q.id), {
+          correctIndex: Math.max(0, Math.min(3, Math.round(q.correctIndex))),
+          explanation: q.explanation.trim().slice(0, 300),
+        });
+      }
+      await batch.commit();
+    }
+    invalidateQuizCache();
+    return questions.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'quiz_questions/approval');
   }
 }
 
 export async function adminDeleteQuiz(id: string): Promise<void> {
   const db = requireDb();
   try {
-    await deleteDoc(doc(db, 'quiz_questions', id));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'quiz_questions', id));
+    batch.delete(doc(db, 'quiz_answers', id));
+    await batch.commit();
+    invalidateQuizCache();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `quiz_questions/${id}`);
   }
@@ -2390,9 +2855,18 @@ export async function adminSeedDefaults(): Promise<void> {
     { id: 'q6', category: 'পরিবেশ দিবস', question: 'বিশ্ব পরিবেশ দিবস কবে পালিত হয়?', options: ['৫ জুন', '২২ এপ্রিল', '২১ মার্চ', '১৬ সেপ্টেম্বর'], correctIndex: 0, explanation: 'প্রতি বছর ৫ জুন বিশ্ব পরিবেশ দিবস পালিত হয়।', isActive: true },
   ];
   for (const q of defaultQuizzes) {
-    const { id, ...rest } = q;
-    batch.set(doc(db, 'quiz_questions', id), rest, { merge: true });
+    batch.set(doc(db, 'quiz_questions', q.id), {
+      category: q.category,
+      question: q.question,
+      options: q.options,
+      isActive: q.isActive,
+    });
+    batch.set(doc(db, 'quiz_answers', q.id), {
+      correctIndex: q.correctIndex,
+      explanation: q.explanation,
+    });
   }
+  invalidateQuizCache();
 
   const defaultOrgs = [
     { id: 'green-bangla', name: 'সবুজ বাংলা বনায়ন উদ্যোগ', category: 'বৃক্ষরোপণ', description: 'শহরের পার্ক ও রাস্তার ধারে দেশীয় চারা রোপণ কর্মসূচি।', totalReceivedPaisa: 0 },
@@ -3398,5 +3872,551 @@ export async function claimTvWatchReward(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `tv_watch_sessions/${uid}`);
+  }
+}
+
+export type DiagnosticFieldStatus = 'ok' | 'missing' | 'invalid';
+
+export interface DiagnosticFieldResult {
+  key: string;
+  labelBn: string;
+  expectedTypeBn: string;
+  firestoreConsoleType: string;
+  status: DiagnosticFieldStatus;
+  actualTypeBn: string;
+  valuePreview: string;
+  defaultDisplay: string;
+  immutableByRules: boolean;
+  reasonBn?: string;
+}
+
+export interface CheckinLedgerCheck {
+  ledgerId: string;
+  bdDay: number;
+  labelBn: string;
+  exists: boolean | null;
+  error?: string;
+}
+
+export interface CheckinDiagnosticsReport {
+  checkedAtIso: string;
+  projectId: string;
+  authDomain: string;
+  databaseId: string;
+  uid: string;
+  authEmail: string;
+  authEmailVerified: boolean;
+  tokenEmailVerified: boolean;
+  tokenEmail: string;
+  tokenIsAdmin: boolean;
+  tokenError?: string;
+  userDocExists: boolean | null;
+  userDocReadError?: string;
+  fields: DiagnosticFieldResult[];
+  missingKeys: string[];
+  missingRepairableKeys: string[];
+  missingLockedKeys: string[];
+  invalidKeys: string[];
+  isBanned: boolean;
+  lastCheckinDay: number | null;
+  ledgerChecks: CheckinLedgerCheck[];
+  deviceNowIso: string;
+  deviceBdDay: number;
+  deviceBdDate: string;
+  serverNowIso: string | null;
+  serverBdDay: number | null;
+  serverBdDate: string | null;
+  serverTimeSource: string | null;
+  serverDayMatchesDevice: boolean | null;
+  clockDiffMinutes: number | null;
+  serverTimeError?: string;
+}
+
+export interface RepairUserProfileResult {
+  ok: boolean;
+  updatedKeys: string[];
+  skippedLockedKeys: string[];
+  remainingInvalidKeys: string[];
+  errorCode?: string;
+  errorMessage?: string;
+  messageBn: string;
+}
+
+const IMMUTABLE_USER_RULE_KEYS = new Set(['uid', 'email', 'referralCode', 'createdAt']);
+
+function formatFieldValuePreview(val: unknown): string {
+  if (val === undefined) return '— (নেই)';
+  if (val === null) return 'null';
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'string') return val === '' ? '"" (খালি স্ট্রিং)' : `"${val}"`;
+  if (typeof val === 'boolean' || typeof val === 'number') return String(val);
+  try {
+    return JSON.stringify(val);
+  } catch {
+    return String(val);
+  }
+}
+
+function describeActualTypeBn(val: unknown): string {
+  if (val === undefined) return 'অনুপস্থিত';
+  if (val === null) return 'null';
+  if (val instanceof Timestamp) return 'timestamp';
+  if (Array.isArray(val)) return 'array';
+  if (typeof val === 'number') return Number.isInteger(val) ? 'int (পূর্ণসংখ্যা)' : 'float (দশমিক)';
+  return typeof val;
+}
+
+function buildUserFieldChecks(u: DocumentData, fbUser: FirebaseUser): DiagnosticFieldResult[] {
+  const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+  const safeNameDefault = (fbUser.displayName || fbUser.email?.split('@')[0] || 'Green Member').trim().slice(0, 80) || 'Green Member';
+  const refDefault = generateReferralCode(fbUser.uid);
+
+  const specs: Array<{
+    key: string;
+    labelBn: string;
+    expectedTypeBn: string;
+    firestoreConsoleType: string;
+    defaultDisplay: string;
+    check: (v: unknown) => string | null;
+  }> = [
+    {
+      key: 'uid',
+      labelBn: 'uid',
+      expectedTypeBn: 'string (<= ১২৮ অক্ষর)',
+      firestoreConsoleType: 'string',
+      defaultDisplay: fbUser.uid,
+      check: (v) => (typeof v === 'string' && v.length <= 128 ? null : 'string হতে হবে (<= ১২৮ অক্ষর)'),
+    },
+    {
+      key: 'email',
+      labelBn: 'email',
+      expectedTypeBn: 'string (<= ১৬০ অক্ষর)',
+      firestoreConsoleType: 'string',
+      defaultDisplay: fbUser.email || '',
+      check: (v) => (typeof v === 'string' && v.length <= 160 ? null : 'string হতে হবে (<= ১৬০ অক্ষর)'),
+    },
+    {
+      key: 'name',
+      labelBn: 'name',
+      expectedTypeBn: 'string (১–৮০ অক্ষর)',
+      firestoreConsoleType: 'string',
+      defaultDisplay: safeNameDefault,
+      check: (v) => (typeof v === 'string' && v.length >= 1 && v.length <= 80 ? null : 'string হতে হবে (১–৮০ অক্ষর)'),
+    },
+    {
+      key: 'referralCode',
+      labelBn: 'referralCode',
+      expectedTypeBn: 'string (A–Z, 0–9; ৬–১৬ অক্ষর)',
+      firestoreConsoleType: 'string',
+      defaultDisplay: refDefault,
+      check: (v) => (typeof v === 'string' && /^[A-Z0-9]{6,16}$/.test(v) ? null : 'শুধু বড় হাতের অক্ষর ও সংখ্যা (৬–১৬ অক্ষর)'),
+    },
+    {
+      key: 'coinCents',
+      labelBn: 'coinCents',
+      expectedTypeBn: 'int (>= ০)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 ? null : 'অঋণাত্মক পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'totalEarnedCents',
+      labelBn: 'totalEarnedCents',
+      expectedTypeBn: 'int (>= ০)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 ? null : 'অঋণাত্মক পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'bdtPaisa',
+      labelBn: 'bdtPaisa',
+      expectedTypeBn: 'int (>= ০)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 ? null : 'অঋণাত্মক পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'checkinStreak',
+      labelBn: 'checkinStreak',
+      expectedTypeBn: 'int (>= ০)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 ? null : 'অঋণাত্মক পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'lastCheckinDay',
+      labelBn: 'lastCheckinDay',
+      expectedTypeBn: 'int (>= ০)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 ? null : 'অঋণাত্মক পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'lastCheckinDate',
+      labelBn: 'lastCheckinDate',
+      expectedTypeBn: 'string (<= ১০ অক্ষর)',
+      firestoreConsoleType: 'string',
+      defaultDisplay: '"" (খালি স্ট্রিং)',
+      check: (v) => (typeof v === 'string' && v.length <= 10 ? null : 'string হতে হবে (<= ১০ অক্ষর)'),
+    },
+    {
+      key: 'scratchIndex',
+      labelBn: 'scratchIndex',
+      expectedTypeBn: 'int (০–৯)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 && v <= 9 ? null : 'পূর্ণসংখ্যা ০ থেকে ৯-এর মধ্যে হতে হবে'),
+    },
+    {
+      key: 'lastScratchDay',
+      labelBn: 'lastScratchDay',
+      expectedTypeBn: 'int (>= ০)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 ? null : 'অঋণাত্মক পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'lastScratchDate',
+      labelBn: 'lastScratchDate',
+      expectedTypeBn: 'string (<= ১০ অক্ষর)',
+      firestoreConsoleType: 'string',
+      defaultDisplay: '"" (খালি স্ট্রিং)',
+      check: (v) => (typeof v === 'string' && v.length <= 10 ? null : 'string হতে হবে (<= ১০ অক্ষর)'),
+    },
+    {
+      key: 'quizCorrectTotal',
+      labelBn: 'quizCorrectTotal',
+      expectedTypeBn: 'int (>= ০)',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) && v >= 0 ? null : 'অঋণাত্মক পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'lastLedgerId',
+      labelBn: 'lastLedgerId',
+      expectedTypeBn: 'string (<= ১২৮ অক্ষর)',
+      firestoreConsoleType: 'string',
+      defaultDisplay: '"" (খালি স্ট্রিং)',
+      check: (v) => (typeof v === 'string' && v.length <= 128 ? null : 'string হতে হবে (<= ১২৮ অক্ষর)'),
+    },
+    {
+      key: 'lastLedgerDeltaCents',
+      labelBn: 'lastLedgerDeltaCents',
+      expectedTypeBn: 'int',
+      firestoreConsoleType: 'number (integer)',
+      defaultDisplay: '0',
+      check: (v) => (isInt(v) ? null : 'পূর্ণসংখ্যা (int) হতে হবে'),
+    },
+    {
+      key: 'isBanned',
+      labelBn: 'isBanned',
+      expectedTypeBn: 'boolean',
+      firestoreConsoleType: 'boolean',
+      defaultDisplay: 'false',
+      check: (v) => (typeof v === 'boolean' ? null : 'boolean (true/false) হতে হবে'),
+    },
+    {
+      key: 'createdAt',
+      labelBn: 'createdAt',
+      expectedTypeBn: 'timestamp',
+      firestoreConsoleType: 'timestamp',
+      defaultDisplay: 'বর্তমান সময় (timestamp)',
+      check: (v) => (v instanceof Timestamp ? null : 'Firestore timestamp হতে হবে'),
+    },
+  ];
+
+  return specs.map((spec) => {
+    const present = Object.prototype.hasOwnProperty.call(u, spec.key);
+    const val = present ? u[spec.key] : undefined;
+    const immutableByRules = IMMUTABLE_USER_RULE_KEYS.has(spec.key);
+    if (!present) {
+      return {
+        key: spec.key,
+        labelBn: spec.labelBn,
+        expectedTypeBn: spec.expectedTypeBn,
+        firestoreConsoleType: spec.firestoreConsoleType,
+        status: 'missing' as const,
+        actualTypeBn: 'অনুপস্থিত',
+        valuePreview: '— (নেই)',
+        defaultDisplay: spec.defaultDisplay,
+        immutableByRules,
+        reasonBn: immutableByRules
+          ? 'ফিল্ডটি নেই এবং Rules-এ অপরিবর্তনীয় (Console থেকে যোগ করতে হবে)'
+          : 'ফিল্ডটি ডকুমেন্টে নেই',
+      };
+    }
+    const reason = spec.check(val);
+    return {
+      key: spec.key,
+      labelBn: spec.labelBn,
+      expectedTypeBn: spec.expectedTypeBn,
+      firestoreConsoleType: spec.firestoreConsoleType,
+      status: reason ? ('invalid' as const) : ('ok' as const),
+      actualTypeBn: describeActualTypeBn(val),
+      valuePreview: formatFieldValuePreview(val),
+      defaultDisplay: spec.defaultDisplay,
+      immutableByRules,
+      reasonBn: reason || undefined,
+    };
+  });
+}
+
+async function fetchServerNowMs(): Promise<{ ms: number | null; source: string | null; error?: string }> {
+  try {
+    const res = await fetch('/api/server-time', { cache: 'no-store' });
+    if (res.ok) {
+      const data = (await res.json()) as { serverNowMs?: unknown };
+      if (typeof data.serverNowMs === 'number' && Number.isFinite(data.serverNowMs)) {
+        return { ms: data.serverNowMs, source: '/api/server-time' };
+      }
+    }
+  } catch {
+    // fallback to HTTP Date header below
+  }
+  try {
+    const res = await fetch(`${window.location.origin}/`, { method: 'HEAD', cache: 'no-store' });
+    const dateHdr = res.headers.get('date');
+    if (dateHdr) {
+      const parsed = Date.parse(dateHdr);
+      if (Number.isFinite(parsed)) {
+        return { ms: parsed, source: 'HTTP Date হেডার' };
+      }
+    }
+    return { ms: null, source: null, error: 'সার্ভারের Date হেডার পাওয়া যায়নি' };
+  } catch (err) {
+    return {
+      ms: null,
+      source: null,
+      error: err instanceof Error ? err.message : 'সার্ভার সময় পড়া যায়নি',
+    };
+  }
+}
+
+export async function inspectCheckinDiagnostics(fbUser: FirebaseUser): Promise<CheckinDiagnosticsReport> {
+  const clientInfo = getFirebaseClientInfo();
+  const db = requireDb();
+  const uid = fbUser.uid;
+  const deviceNowMs = Date.now();
+  const deviceBdDay = bdDayNow(deviceNowMs);
+
+  let tokenEmailVerified = false;
+  let tokenEmail = '';
+  let tokenError: string | undefined;
+  try {
+    await fbUser.reload();
+    const tokenRes = await fbUser.getIdTokenResult(true);
+    tokenEmailVerified = tokenRes.claims.email_verified === true;
+    tokenEmail = String(tokenRes.claims.email || '');
+  } catch (err) {
+    tokenError = err instanceof Error ? err.message : 'টোকেন রিফ্রেশ ব্যর্থ';
+  }
+
+  const serverTime = await fetchServerNowMs();
+  const serverBdDay = serverTime.ms !== null ? bdDayNow(serverTime.ms) : null;
+  const clockDiffMinutes = serverTime.ms !== null ? Math.round((deviceNowMs - serverTime.ms) / 60000) : null;
+
+  let userDocExists: boolean | null = null;
+  let userDocReadError: string | undefined;
+  let fields: DiagnosticFieldResult[] = [];
+  let isBanned = false;
+  let lastCheckinDay: number | null = null;
+
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    userDocExists = snap.exists();
+    if (snap.exists()) {
+      const data = snap.data();
+      fields = buildUserFieldChecks(data, fbUser);
+      isBanned = Boolean(data.isBanned);
+      lastCheckinDay = typeof data.lastCheckinDay === 'number' ? data.lastCheckinDay : null;
+    } else {
+      fields = buildUserFieldChecks({}, fbUser);
+    }
+  } catch (err) {
+    userDocReadError = err instanceof Error ? err.message : String(err);
+  }
+
+  const missingKeys = fields.filter((f) => f.status === 'missing').map((f) => f.key);
+  const missingRepairableKeys = fields
+    .filter((f) => f.status === 'missing' && !f.immutableByRules)
+    .map((f) => f.key);
+  const missingLockedKeys = fields
+    .filter((f) => f.status === 'missing' && f.immutableByRules)
+    .map((f) => f.key);
+  const invalidKeys = fields.filter((f) => f.status === 'invalid').map((f) => f.key);
+
+  const daysToCheck: Array<{ bdDay: number; labelBn: string }> = [
+    { bdDay: deviceBdDay, labelBn: 'ফোনের আজকের দিন' },
+  ];
+  if (serverBdDay !== null && serverBdDay !== deviceBdDay) {
+    daysToCheck.push({ bdDay: serverBdDay, labelBn: 'সার্ভারের আজকের দিন' });
+  }
+
+  const ledgerChecks: CheckinLedgerCheck[] = [];
+  for (const item of daysToCheck) {
+    const ledgerId = `checkin_${item.bdDay}`;
+    try {
+      const lSnap = await getDoc(doc(db, 'users', uid, 'ledger', ledgerId));
+      ledgerChecks.push({
+        ledgerId,
+        bdDay: item.bdDay,
+        labelBn: item.labelBn,
+        exists: lSnap.exists(),
+      });
+    } catch (err) {
+      ledgerChecks.push({
+        ledgerId,
+        bdDay: item.bdDay,
+        labelBn: item.labelBn,
+        exists: null,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return {
+    checkedAtIso: new Date(deviceNowMs).toISOString(),
+    projectId: clientInfo.projectId,
+    authDomain: clientInfo.authDomain,
+    databaseId: clientInfo.databaseId,
+    uid,
+    authEmail: fbUser.email || '',
+    authEmailVerified: Boolean(fbUser.emailVerified),
+    tokenEmailVerified,
+    tokenEmail,
+    tokenIsAdmin: tokenEmailVerified && tokenEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase(),
+    tokenError,
+    userDocExists,
+    userDocReadError,
+    fields,
+    missingKeys,
+    missingRepairableKeys,
+    missingLockedKeys,
+    invalidKeys,
+    isBanned,
+    lastCheckinDay,
+    ledgerChecks,
+    deviceNowIso: new Date(deviceNowMs).toISOString(),
+    deviceBdDay,
+    deviceBdDate: bdDateString(deviceBdDay),
+    serverNowIso: serverTime.ms !== null ? new Date(serverTime.ms).toISOString() : null,
+    serverBdDay,
+    serverBdDate: serverBdDay !== null ? bdDateString(serverBdDay) : null,
+    serverTimeSource: serverTime.source,
+    serverDayMatchesDevice: serverBdDay !== null ? serverBdDay === deviceBdDay : null,
+    clockDiffMinutes,
+    serverTimeError: serverTime.error,
+  };
+}
+
+export async function repairMissingUserFields(fbUser: FirebaseUser): Promise<RepairUserProfileResult> {
+  const db = requireDb();
+  const uid = fbUser.uid;
+  const userRef = doc(db, 'users', uid);
+
+  let snap;
+  try {
+    snap = await getDoc(userRef);
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined;
+    return {
+      ok: false,
+      updatedKeys: [],
+      skippedLockedKeys: [],
+      remainingInvalidKeys: [],
+      errorCode: code,
+      errorMessage: err instanceof Error ? err.message : String(err),
+      messageBn: 'users/{uid} ডকুমেন্টটি পড়া যায়নি।',
+    };
+  }
+
+  if (!snap.exists()) {
+    return {
+      ok: false,
+      updatedKeys: [],
+      skippedLockedKeys: Array.from(IMMUTABLE_USER_RULE_KEYS),
+      remainingInvalidKeys: [],
+      messageBn: `users/${uid} ডকুমেন্টটি ডাটাবেসে নেই। পেজ রিলোড করে আবার সাইন ইন করুন বা Firebase Console-এ ডকুমেন্টটি তৈরি করুন।`,
+    };
+  }
+
+  const data = snap.data();
+  const checks = buildUserFieldChecks(data, fbUser);
+  const missingLockedKeys = checks.filter((f) => f.status === 'missing' && f.immutableByRules).map((f) => f.key);
+  const remainingInvalidKeys = checks.filter((f) => f.status === 'invalid').map((f) => f.key);
+
+  const defaults: Record<string, unknown> = {
+    name: (fbUser.displayName || fbUser.email?.split('@')[0] || 'Green Member').trim().slice(0, 80) || 'Green Member',
+    coinCents: 0,
+    totalEarnedCents: 0,
+    bdtPaisa: 0,
+    checkinStreak: 0,
+    lastCheckinDay: 0,
+    lastCheckinDate: '',
+    scratchIndex: 0,
+    lastScratchDay: 0,
+    lastScratchDate: '',
+    quizCorrectTotal: 0,
+    lastLedgerId: '',
+    lastLedgerDeltaCents: 0,
+    isBanned: false,
+  };
+
+  const patch: DocumentData = {};
+  const updatedKeys: string[] = [];
+
+  for (const field of checks) {
+    if (field.status === 'missing' && !field.immutableByRules && Object.prototype.hasOwnProperty.call(defaults, field.key)) {
+      patch[field.key] = defaults[field.key];
+      updatedKeys.push(field.key);
+    }
+  }
+
+  if (updatedKeys.length === 0) {
+    return {
+      ok: false,
+      updatedKeys: [],
+      skippedLockedKeys: missingLockedKeys,
+      remainingInvalidKeys,
+      messageBn:
+        missingLockedKeys.length > 0 || remainingInvalidKeys.length > 0
+          ? 'অ্যাপ থেকে যোগ করার মতো কোনো সাধারণ অনুপস্থিত ফিল্ড নেই; অপরিবর্তনীয় বা ভুল টাইপের ফিল্ডগুলো Firebase Console থেকে ঠিক করতে হবে।'
+          : 'সব ফিল্ডই আগে থেকে সঠিক আছে; মেরামতের কিছু নেই।',
+    };
+  }
+
+  if (missingLockedKeys.length > 0) {
+    return {
+      ok: false,
+      updatedKeys: [],
+      skippedLockedKeys: missingLockedKeys,
+      remainingInvalidKeys,
+      messageBn: `Rules অনুযায়ী অপরিবর্তনীয় ফিল্ড (${missingLockedKeys.join(', ')}) অনুপস্থিত থাকায় অ্যাপ থেকে আপডেট অনুমোদিত হবে না। আগে Firebase Console-এ এই ফিল্ডগুলো যোগ করুন।`,
+    };
+  }
+
+  patch.updatedAt = serverTimestamp();
+
+  try {
+    await updateDoc(userRef, patch);
+    return {
+      ok: true,
+      updatedKeys,
+      skippedLockedKeys: [],
+      remainingInvalidKeys,
+      messageBn: `অনুপস্থিত ${updatedKeys.length}টি ফিল্ডে ডিফল্ট মান বসানো হয়েছে (${updatedKeys.join(', ')})। আগের কোনো মান বদলানো হয়নি।`,
+    };
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined;
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      updatedKeys: [],
+      skippedLockedKeys: missingLockedKeys,
+      remainingInvalidKeys,
+      errorCode: code,
+      errorMessage: msg,
+      messageBn: `প্রোফাইল মেরামত ব্যর্থ (${code || 'error'}): firestore.rules এই আপডেটটি আটকিয়ে দিয়েছে। নিচের Console নির্দেশনা অনুসরণ করুন।`,
+    };
   }
 }

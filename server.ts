@@ -15,6 +15,12 @@ async function start() {
     next();
   });
 
+  app.get('/api/server-time', (_req, res) => {
+    const now = Date.now();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ serverNowMs: now, serverIso: new Date(now).toISOString() });
+  });
+
   if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

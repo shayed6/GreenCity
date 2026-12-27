@@ -5,9 +5,7 @@ import {
   Tv, Upload, Download
 } from 'lucide-react';
 import {
-  adminAddQuiz,
   adminBulkImportTvChannels,
-  adminDeleteQuiz,
   adminDeleteTreeProject,
   adminDeleteTvChannel,
   adminExecuteMonthlyShare,
@@ -42,6 +40,8 @@ import {
   loadTreeHubMeta,
 } from '../lib/firestore';
 import { TV_CATEGORIES, VERIFIED_TV_SEEDS, parseTvCsv } from '../data/tvCatalog';
+import { AdminQuizTab } from './AdminQuizTab';
+import { AdminCheckinDiagnostics } from './AdminCheckinDiagnostics';
 import {
   REFERRAL_BONUS_CENTS,
   REFERRAL_THRESHOLD_CENTS,
@@ -151,13 +151,6 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
   const [resetBusy, setResetBusy] = useState(false);
   const [seedBusy, setSeedBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-
-  // New quiz form
-  const [qCat, setQCat] = useState('পরিবেশ ও প্রকৃতি');
-  const [qText, setQText] = useState('');
-  const [qOpts, setQOpts] = useState(['', '', '', '']);
-  const [qCorrect, setQCorrect] = useState(0);
-  const [qExp, setQExp] = useState('');
 
   const loadTab = useCallback(async (active: AdminTab, userIdOverride?: string) => {
     setLoading(true);
@@ -361,30 +354,6 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
       await onRefreshMe();
     } catch (e) {
       notify(e instanceof Error ? e.message : 'আপডেট ব্যর্থ');
-    }
-  };
-
-  const addQuestion = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await adminAddQuiz({ category: qCat, question: qText, options: qOpts, correctIndex: qCorrect, explanation: qExp });
-      notify('নতুন কুইজ প্রশ্ন যুক্ত হয়েছে');
-      setQText('');
-      setQOpts(['', '', '', '']);
-      setQExp('');
-      await loadTab('quiz');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'প্রশ্ন যোগ করা যায়নি');
-    }
-  };
-
-  const removeQuestion = async (id: string) => {
-    try {
-      await adminDeleteQuiz(id);
-      notify('প্রশ্নটি মুছে ফেলা হয়েছে');
-      await loadTab('quiz');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'ব্যর্থ');
     }
   };
 
@@ -714,43 +683,48 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
         </div>
       )}
 
-      {tab === 'overview' && overview && (
+      {tab === 'overview' && (
         <>
-          <div className="stats-grid admin-stats">
-            <div className="stat-card">
-              <div className="stat-top"><span>মোট ব্যবহারকারী</span><span className="stat-icon blue"><Users size={18} /></span></div>
-              <strong>{bn(overview.stats.totalUsers)}</strong>
-              <div className="stat-foot">নিবন্ধিত সদস্য</div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-top"><span>প্রচলিত কয়েন</span><span className="stat-icon gold"><Coins size={18} /></span></div>
-              <strong>{bn(overview.stats.circulatingCoins)}</strong>
-              <div className="stat-foot">সকল সদস্যের মোট ব্যালেন্স</div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-top"><span>টাকা দায় (BDT)</span><span className="stat-icon mint"><Wallet size={18} /></span></div>
-              <strong>৳{bn(overview.stats.totalBdtLiabilities)}</strong>
-              <div className="stat-foot">পেন্ডিং রিচার্জ: {bn(overview.stats.pendingRecharges)}</div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-top"><span>যোগ্য রেফারেল</span><span className="stat-icon green"><UserPlus size={18} /></span></div>
-              <strong>{bn(overview.stats.eligibleReferrals)}</strong>
-              <div className="stat-foot">মোট পেন্ডিং রেফারেল: {bn(overview.stats.pendingReferrals)}</div>
-            </div>
-          </div>
+          <AdminCheckinDiagnostics notify={notify} onRefreshMe={onRefreshMe} />
+          {overview && (
+            <>
+              <div className="stats-grid admin-stats">
+                <div className="stat-card">
+                  <div className="stat-top"><span>মোট ব্যবহারকারী</span><span className="stat-icon blue"><Users size={18} /></span></div>
+                  <strong>{bn(overview.stats.totalUsers)}</strong>
+                  <div className="stat-foot">নিবন্ধিত সদস্য</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-top"><span>প্রচলিত কয়েন</span><span className="stat-icon gold"><Coins size={18} /></span></div>
+                  <strong>{bn(overview.stats.circulatingCoins)}</strong>
+                  <div className="stat-foot">সকল সদস্যের মোট ব্যালেন্স</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-top"><span>টাকা দায় (BDT)</span><span className="stat-icon mint"><Wallet size={18} /></span></div>
+                  <strong>৳{bn(overview.stats.totalBdtLiabilities)}</strong>
+                  <div className="stat-foot">পেন্ডিং রিচার্জ: {bn(overview.stats.pendingRecharges)}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-top"><span>যোগ্য রেফারেল</span><span className="stat-icon green"><UserPlus size={18} /></span></div>
+                  <strong>{bn(overview.stats.eligibleReferrals)}</strong>
+                  <div className="stat-foot">মোট পেন্ডিং রেফারেল: {bn(overview.stats.pendingReferrals)}</div>
+                </div>
+              </div>
 
-          <div className="panel admin-readiness">
-            <h3>অ্যাপের অবস্থা ও সারাংশ</h3>
-            <div className="mini-stat"><span>সেবার অবস্থা</span><b className="green-text">সক্রিয়</b></div>
-            <div className="mini-stat"><span>টেস্ট অ্যাড মোড</span><b className={overview.testAdsEnabled ? 'red-text' : 'green-text'}>{overview.testAdsEnabled ? 'চালু (লঞ্চের আগে টেস্ট কয়েন মুছুন)' : 'বন্ধ (রিয়েল মোড)'}</b></div>
-            <div className="mini-stat"><span>বাংলাদেশ তারিখ</span><b>{overview.bdToday}</b></div>
-            <div className="mini-stat"><span>মোট ডোনেশন</span><b>৳{bn(overview.stats.totalDonationsBdt)}</b></div>
-            <div className="mini-stat"><span>ডিফল্ট ডাটা</span>
-              <button className="table-btn ok" disabled={seedBusy} onClick={() => void handleSeedDefaults()}>
-                <Database size={13} /> {seedBusy ? 'সিড হচ্ছে...' : 'ডিফল্ট ডাটা সিড করুন'}
-              </button>
-            </div>
-          </div>
+              <div className="panel admin-readiness">
+                <h3>অ্যাপের অবস্থা ও সারাংশ</h3>
+                <div className="mini-stat"><span>সেবার অবস্থা</span><b className="green-text">সক্রিয়</b></div>
+                <div className="mini-stat"><span>টেস্ট অ্যাড মোড</span><b className={overview.testAdsEnabled ? 'red-text' : 'green-text'}>{overview.testAdsEnabled ? 'চালু (লঞ্চের আগে টেস্ট কয়েন মুছুন)' : 'বন্ধ (রিয়েল মোড)'}</b></div>
+                <div className="mini-stat"><span>বাংলাদেশ তারিখ</span><b>{overview.bdToday}</b></div>
+                <div className="mini-stat"><span>মোট ডোনেশন</span><b>৳{bn(overview.stats.totalDonationsBdt)}</b></div>
+                <div className="mini-stat"><span>ডিফল্ট ডাটা</span>
+                  <button className="table-btn ok" disabled={seedBusy} onClick={() => void handleSeedDefaults()}>
+                    <Database size={13} /> {seedBusy ? 'সিড হচ্ছে...' : 'ডিফল্ট ডাটা সিড করুন'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </>
       )}
 
@@ -1349,43 +1323,11 @@ export function AdminPanel({ adminUid, notify, onRefreshMe, onConfigUpdated }: P
       )}
 
       {tab === 'quiz' && (
-        <div className="quiz-admin-grid">
-          <div className="panel">
-            <h3><Plus size={16} /> নতুন প্রশ্ন যুক্ত করুন</h3>
-            <form onSubmit={addQuestion} className="gc-form">
-              <label><span>ক্যাটাগরি</span><input value={qCat} onChange={(e) => setQCat(e.target.value)} required /></label>
-              <label><span>প্রশ্ন</span><input value={qText} onChange={(e) => setQText(e.target.value)} required /></label>
-              {qOpts.map((opt, idx) => (
-                <label key={idx}>
-                  <span>অপশন {idx + 1}</span>
-                  <input value={opt} onChange={(e) => setQOpts((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))} required />
-                </label>
-              ))}
-              <label>
-                <span>সঠিক উত্তরের ইনডেক্স</span>
-                <select value={qCorrect} onChange={(e) => setQCorrect(Number(e.target.value))}>
-                  <option value={0}>অপশন ১</option>
-                  <option value={1}>অপশন ২</option>
-                  <option value={2}>অপশন ৩</option>
-                  <option value={3}>অপশন ৪</option>
-                </select>
-              </label>
-              <label><span>ব্যাখ্যা</span><input value={qExp} onChange={(e) => setQExp(e.target.value)} /></label>
-              <button className="primary-btn full" type="submit">প্রশ্ন সংরক্ষণ করুন</button>
-            </form>
-          </div>
-          <div className="panel">
-            <h3>প্রশ্ন তালিকা ({bn(questions.length)})</h3>
-            <div className="admin-list">
-              {questions.map((q) => (
-                <div className="admin-list-row" key={q.id}>
-                  <div><b>{q.question}</b><small>{q.category}</small></div>
-                  <button className="table-btn danger" onClick={() => void removeQuestion(q.id)}><Trash2 size={14} /></button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <AdminQuizTab
+          questions={questions}
+          onReload={() => loadTab('quiz')}
+          notify={notify}
+        />
       )}
 
       {tab === 'walkinghub' && (

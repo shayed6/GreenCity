@@ -3,7 +3,8 @@ import {
   Leaf, LayoutDashboard, CircleHelp, Gift, TreePine, Wallet, Tv, Trophy,
   Target, UserRound, Menu, Bell, ChevronRight, Coins, Sprout,
   Play, CheckCircle2, ArrowUpRight, Copy, UserPlus,
-  Sparkles, CalendarCheck, ShieldCheck, LogOut, X, ShieldAlert, Calculator, Share2, Footprints
+  Sparkles, CalendarCheck, ShieldCheck, LogOut, X, ShieldAlert, Calculator, Share2, Footprints,
+  Volume2, VolumeX, Flag, RefreshCw
 } from 'lucide-react';
 import {
   firebaseLogout,
@@ -42,10 +43,21 @@ import { ScratchCanvas } from './components/ScratchCanvas';
 import { Walkinghub } from './components/Walkinghub';
 import { XpConvertCard } from './components/XpConvertCard';
 import { LiveTvPage } from './components/LiveTvPage';
+import { BonusAdCard } from './components/BonusAdCard';
 import { formatBnCoin, splitBnCoin, useAnimatedCoinValue } from './components/AnimatedCoinBalance';
 import { checkAdBlocker, type AdGuardResult } from './lib/adBlockGuard';
-import { IronMindHub } from './ironmind/IronMindHub';
 import {
+  isNatureSoundEnabled,
+  playCoinSound,
+  playQuizCorrectSound,
+  playQuizWrongSound,
+  setNatureSoundEnabled,
+  subscribeSoundPreference,
+} from './lib/natureAudio';
+import { IronMindHub } from './ironmind/IronMindHub';
+import { QUIZ_REPORT_REASONS, saveQuizReport } from './data/quizReports';
+import {
+  QUIZ_AD_INTERVAL,
   REFERRAL_THRESHOLD_CENTS,
   SCRATCH_CYCLE_CENTS,
   type AppConfig,
@@ -103,14 +115,30 @@ function App() {
   const [adGuardChecking, setAdGuardChecking] = useState(false);
   const [adPopupOpen, setAdPopupOpen] = useState(false);
   const [coinBurst, setCoinBurst] = useState<{ seq: number; label: string }>({ seq: 0, label: '' });
+  const [soundOn, setSoundOn] = useState<boolean>(() => isNatureSoundEnabled());
 
-  const triggerCoinRain = useCallback((label = '') => {
-    setCoinBurst({ seq: Date.now(), label });
-  }, []);
+  useEffect(() => subscribeSoundPreference(setSoundOn), []);
 
   const notify = useCallback((s: string) => {
     setToast(s);
     window.setTimeout(() => setToast(''), 3200);
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    const next = !isNatureSoundEnabled();
+    setSoundOn(next);
+    setNatureSoundEnabled(next);
+    if (next) {
+      playCoinSound();
+    }
+    notify(next ? 'সাউন্ড ইফেক্ট চালু হয়েছে' : 'সাউন্ড ইফেক্ট বন্ধ করা হয়েছে');
+  }, [notify]);
+
+  const triggerCoinRain = useCallback((label = '', skipSound = false) => {
+    if (!skipSound) {
+      playCoinSound();
+    }
+    setCoinBurst({ seq: Date.now(), label });
   }, []);
 
   const loadConfig = useCallback(async () => {
@@ -386,6 +414,16 @@ function App() {
           </div>
           <div className="top-actions">
             <TopbarCoinChip balance={user.coinBalance} pulseKey={coinBurst.seq} onOpenWallet={() => go('wallet')} />
+            <button
+              type="button"
+              className={`icon-btn topbar-sound-btn ${soundOn ? 'sound-on' : 'sound-off'}`}
+              onClick={toggleSound}
+              aria-label={soundOn ? 'সাউন্ড ইফেক্ট বন্ধ করুন' : 'সাউন্ড ইফেক্ট চালু করুন'}
+              aria-pressed={soundOn}
+              title={soundOn ? 'সাউন্ড চালু (কয়েন, কুইজ ও গাছ)' : 'সাউন্ড বন্ধ (মিউট)'}
+            >
+              {soundOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
+            </button>
             <button className="icon-btn" onClick={() => notify('নতুন নোটিফিকেশন নেই')} aria-label="নোটিফিকেশন"><Bell size={19} /><i /></button>
             <div className="top-user"><div className="avatar small">{initial}</div><span>{user.name.split(' ')[0]}</span></div>
           </div>
@@ -415,6 +453,10 @@ function App() {
               adGuard={adGuard}
               adGuardChecking={adGuardChecking}
               onVerifyAdBlock={verifyAdBlock}
+              onGuardResult={handleGuardResult}
+              onRefreshMe={refreshMeVoid}
+              onCoinEarn={triggerCoinRain}
+              notify={notify}
               onCheck={handleCheckIn}
               go={go}
               pulseKey={coinBurst.seq}
@@ -423,11 +465,13 @@ function App() {
           {page === 'quiz' && (
             <Quiz
               user={user}
+              config={config}
               notify={notify}
               onRefreshMe={refreshMeVoid}
               adGuard={adGuard}
               adGuardChecking={adGuardChecking}
               onVerifyAdBlock={verifyAdBlock}
+              onGuardResult={handleGuardResult}
               onCoinEarn={triggerCoinRain}
             />
           )}
@@ -488,7 +532,16 @@ function App() {
           {page === 'missions' && <Missions user={user} summary={summary} notify={notify} />}
           {page === 'carbon' && <CarbonCalculator go={go} notify={notify} />}
           {page === 'ironmind' && <IronMindHub user={user} notify={notify} />}
-          {page === 'profile' && <Profile user={user} summary={summary} onLogout={logout} notify={notify} />}
+          {page === 'profile' && (
+            <Profile
+              user={user}
+              summary={summary}
+              soundOn={soundOn}
+              onToggleSound={toggleSound}
+              onLogout={logout}
+              notify={notify}
+            />
+          )}
           {page === 'admin' && user.role === 'admin' && <AdminPanel adminUid={user.id} notify={notify} onRefreshMe={refreshMeVoid} onConfigUpdated={loadConfig} />}
         </div>
         <footer className="footer">
@@ -522,7 +575,7 @@ function PageHead({ tag, title, desc, action }: { tag: string; title: string; de
 }
 
 function Home({
-  user, summary, config, adGuard, adGuardChecking, onVerifyAdBlock, onCheck, go, pulseKey,
+  user, summary, config, adGuard, adGuardChecking, onVerifyAdBlock, onGuardResult, onRefreshMe, onCoinEarn, notify, onCheck, go, pulseKey,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
@@ -530,6 +583,10 @@ function Home({
   adGuard: AdGuardResult | null;
   adGuardChecking: boolean;
   onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
+  onGuardResult: (res: AdGuardResult) => void;
+  onRefreshMe: () => Promise<void>;
+  onCoinEarn: (label?: string) => void;
+  notify: (s: string) => void;
   onCheck: () => void;
   go: (p: Page) => void;
   pulseKey?: number;
@@ -618,6 +675,16 @@ function Home({
         <div><span className="eyebrow">খেলুন · শিখুন · গাছ লাগান</span><h3>আজকের কার্যক্রম</h3></div>
         <button className="text-link" onClick={() => go('missions')}>সব দেখুন <ChevronRight size={16} /></button>
       </div>
+      <BonusAdCard
+        user={user}
+        config={config}
+        adGuard={adGuard}
+        onVerifyAdBlock={onVerifyAdBlock}
+        onGuardResult={onGuardResult}
+        onRefreshMe={onRefreshMe}
+        onCoinEarn={onCoinEarn}
+        notify={notify}
+      />
       <AdBlockBanner
         guard={adGuard}
         checking={adGuardChecking}
@@ -672,35 +739,62 @@ function Activity({ icon, tint, title, sub, reward, button, onClick, done }: { i
 }
 
 function Quiz({
-  user, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock, onCoinEarn,
+  user, config, notify, onRefreshMe, adGuard, adGuardChecking, onVerifyAdBlock, onGuardResult, onCoinEarn,
 }: {
   user: UserProfile;
+  config: AppConfig | null;
   notify: (s: string) => void;
   onRefreshMe: () => Promise<void>;
   adGuard: AdGuardResult | null;
   adGuardChecking: boolean;
   onVerifyAdBlock: (quietIfOk?: boolean) => Promise<boolean>;
-  onCoinEarn: (label?: string) => void;
+  onGuardResult: (res: AdGuardResult) => void;
+  onCoinEarn: (label?: string, skipSound?: boolean) => void;
 }) {
   const [question, setQuestion] = useState<QuizQuestion | null>(null);
   const [answeredToday, setAnsweredToday] = useState(0);
   const [dailyLimit, setDailyLimit] = useState(100);
+  const [bankSize, setBankSize] = useState(0);
+  const [allBankDoneToday, setAllBankDoneToday] = useState(false);
   const [completed, setCompleted] = useState(false);
   const [answer, setAnswer] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState<{ isCorrect: boolean; explanation: string; reward: number } | null>(null);
+  const [feedback, setFeedback] = useState<{ isCorrect: boolean; correctIndex: number; explanation: string; reward: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const loadNext = useCallback(async () => {
+  // Rewarded ad checkpoint after every 5 questions
+  const adGateStorageKey = `gc_quiz_ad_gate_${user.id}_${new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10)}`;
+  const [unlockedCheckpoint, setUnlockedCheckpoint] = useState<number>(() => {
     try {
-      const data = await getNextQuizQuestion(user.id);
+      return Number(window.localStorage.getItem(adGateStorageKey) || 0);
+    } catch {
+      return 0;
+    }
+  });
+  const [adOpen, setAdOpen] = useState(false);
+
+  // Report modal state
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<string>(QUIZ_REPORT_REASONS[0]);
+  const [reportNote, setReportNote] = useState('');
+  const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
+
+  const loadNext = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) setRefreshing(true);
+    try {
+      const data = await getNextQuizQuestion(user.id, { forceRefresh });
       setQuestion(data.question);
       setAnsweredToday(data.answeredToday);
       setDailyLimit(data.dailyLimit);
+      setBankSize(data.bankSize);
+      setAllBankDoneToday(data.allBankDoneToday);
       setCompleted(data.completed);
       setAnswer(null);
       setFeedback(null);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'কুইজ লোড করা যায়নি');
+    } finally {
+      if (forceRefresh) setRefreshing(false);
     }
   }, [notify, user.id]);
 
@@ -708,8 +802,42 @@ function Quiz({
     void loadNext();
   }, [loadNext]);
 
+  const currentRequiredCheckpoint = answeredToday >= QUIZ_AD_INTERVAL
+    ? Math.floor(answeredToday / QUIZ_AD_INTERVAL) * QUIZ_AD_INTERVAL
+    : 0;
+  const needsAdGate = Boolean(
+    !completed && question && currentRequiredCheckpoint > 0 && unlockedCheckpoint < currentRequiredCheckpoint
+  );
+  const untilNextAd = QUIZ_AD_INTERVAL - (answeredToday % QUIZ_AD_INTERVAL);
+
+  const handleOpenQuizAd = async () => {
+    const ok = await onVerifyAdBlock(true);
+    if (!ok) {
+      notify('পরবর্তী ৫টি প্রশ্ন খেলতে অ্যাডব্লকার বন্ধ করুন।');
+      return;
+    }
+    setAdOpen(true);
+  };
+
+  const handleQuizAdComplete = () => {
+    setAdOpen(false);
+    const nextCheckpoint = Math.max(unlockedCheckpoint, currentRequiredCheckpoint);
+    setUnlockedCheckpoint(nextCheckpoint);
+    try {
+      window.localStorage.setItem(adGateStorageKey, String(nextCheckpoint));
+    } catch {
+      // ignore storage quota errors
+    }
+    notify('বিজ্ঞাপন সম্পন্ন! পরবর্তী ৫টি প্রশ্ন আনলক হয়েছে।');
+  };
+
+  const handleQuizAdCancel = () => {
+    setAdOpen(false);
+    notify('পরবর্তী প্রশ্ন আনলক করতে বিজ্ঞাপনটি পুরো শেষ করুন।');
+  };
+
   const submitAnswer = async () => {
-    if (!question || answer === null) return;
+    if (!question || answer === null || needsAdGate) return;
     setSubmitting(true);
     try {
       const ok = await onVerifyAdBlock(true);
@@ -718,9 +846,18 @@ function Quiz({
         return;
       }
       const res = await submitQuizAnswer(requireCurrentFbUser(), question.id, answer);
-      setFeedback({ isCorrect: res.isCorrect, explanation: res.explanation, reward: res.reward });
+      setFeedback({
+        isCorrect: res.isCorrect,
+        correctIndex: res.correctIndex,
+        explanation: res.explanation,
+        reward: res.reward,
+      });
+      setAnsweredToday(res.answeredToday);
       if (res.isCorrect) {
-        onCoinEarn(`+${bn(res.reward)} কয়েন`);
+        playQuizCorrectSound();
+        onCoinEarn(`+${bn(res.reward)} কয়েন`, true);
+      } else {
+        playQuizWrongSound();
       }
       notify(res.isCorrect ? `সঠিক উত্তর! +${bn(res.reward)} কয়েন অর্জিত` : 'উত্তরটি সঠিক নয়');
       await onRefreshMe();
@@ -731,9 +868,41 @@ function Quiz({
     }
   };
 
+  const handleSubmitReport = (e: FormEvent) => {
+    e.preventDefault();
+    if (!question) return;
+    saveQuizReport({
+      questionId: question.id,
+      questionText: question.question,
+      category: question.category,
+      reason: reportReason,
+      note: reportNote.trim().slice(0, 200),
+      reporterEmail: user.email,
+    });
+    setReportedIds((prev) => ({ ...prev, [question.id]: true }));
+    setReportOpen(false);
+    setReportNote('');
+    notify('রিপোর্ট সংরক্ষিত হয়েছে — ধন্যবাদ!');
+  };
+
+  const handleAdvanceAfterFeedback = async () => {
+    await loadNext();
+  };
+
+  const optBn = ['ক', 'খ', 'গ', 'ঘ'];
+
   return (
     <>
-      <PageHead tag="দৈনিক জ্ঞানের চ্যালেঞ্জ" title="আজকের কুইজ" desc="প্রতিটি সঠিক উত্তরে ০.৫০ কয়েন আপনার অ্যাকাউন্টে যোগ হবে।" />
+      <PageHead
+        tag="দৈনিক জ্ঞানের চ্যালেঞ্জ"
+        title="আজকের কুইজ"
+        desc="বাংলাদেশ সময় দিনে ১০০টি পর্যন্ত কুইজ · প্রতি ৫টির পর রিওয়ার্ড অ্যাড · প্রতিটি সঠিক উত্তরে ০.৫০ কয়েন।"
+        action={(
+          <button type="button" className="table-btn" onClick={() => void loadNext(true)} disabled={refreshing}>
+            <RefreshCw size={14} className={refreshing ? 'spin' : ''} /> রিফ্রেশ
+          </button>
+        )}
+      />
       <AdBlockBanner
         guard={adGuard}
         checking={adGuardChecking}
@@ -743,15 +912,48 @@ function Quiz({
       <div className="quiz-layout">
         <div className="panel quiz-panel">
           <div className="quiz-top">
-            <span className="tag">প্রশ্ন {bn(answeredToday + (question ? 1 : 0))} / {bn(dailyLimit)}</span>
-            <span className="timer">নিরাপদ কুইজ</span>
+            <span className="tag">প্রশ্ন {bn(Math.min(dailyLimit, answeredToday + (question ? 1 : 0)))} / {bn(dailyLimit)}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="timer">নিরাপদ যাচাই</span>
+              {question && !completed && (
+                <button
+                  type="button"
+                  className={`quiz-report-btn ${reportedIds[question.id] ? 'done' : ''}`}
+                  onClick={() => setReportOpen(true)}
+                  disabled={reportedIds[question.id]}
+                  aria-label="ভুল প্রশ্ন রিপোর্ট করুন"
+                >
+                  <Flag size={13} /> {reportedIds[question.id] ? 'রিপোর্ট হয়েছে' : 'রিপোর্ট'}
+                </button>
+              )}
+            </div>
           </div>
           <div className="progress progress-animated"><i style={{ width: `${Math.min(100, (answeredToday / Math.max(1, dailyLimit)) * 100)}%` }} /></div>
           {completed || !question ? (
             <div className="empty-state">
               <div className="side-illustration">🎉</div>
-              <h3>আজকের সকল প্রশ্ন সম্পন্ন!</h3>
-              <p className="muted">আগামীকাল নতুন কুইজ অথবা অ্যাডমিন প্যানেল থেকে আরও প্রশ্ন যুক্ত করুন।</p>
+              <h3>{allBankDoneToday ? 'অনুমোদিত সব প্রশ্ন আজ শেষ!' : bankSize === 0 ? 'কোনো অনুমোদিত প্রশ্ন নেই' : 'আজকের ১০০টি কুইজ সম্পন্ন!'}</h3>
+              <p className="muted">
+                {allBankDoneToday
+                  ? `বর্তমান প্রশ্নব্যাংকের ${bn(bankSize)}টি অনুমোদিত প্রশ্ন আজ সম্পন্ন হয়েছে। আগামীকাল আবার শুরু থেকে খেলতে পারবেন অথবা অ্যাডমিন নতুন প্রশ্ন অনুমোদন করলে আরও খেলতে পারবেন।`
+                  : bankSize === 0
+                    ? 'অ্যাডমিন প্রশ্নব্যাংক থেকে প্রশ্ন অনুমোদন করলে এখানে দেখতে পাবেন।'
+                    : 'বাংলাদেশ সময় অনুযায়ী আজকের সীমা পূর্ণ হয়েছে। আগামীকাল আবার শুরু থেকে খেলুন।'}
+              </p>
+            </div>
+          ) : needsAdGate ? (
+            <div className="quiz-ad-gate">
+              <div className="side-illustration">🎬</div>
+              <h3>{bn(answeredToday)}টি প্রশ্ন সম্পন্ন!</h3>
+              <p className="muted">পরবর্তী ৫টি প্রশ্ন আনলক করতে একটি সংক্ষিপ্ত রিওয়ার্ড অ্যাড শেষ করুন।</p>
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => void handleOpenQuizAd()}
+                disabled={Boolean(adGuard?.blocked)}
+              >
+                <Play size={15} fill="currentColor" /> {adGuard?.blocked ? 'অ্যাডব্লকার বন্ধ করুন' : 'রিওয়ার্ড অ্যাড দেখে চালিয়ে যান'}
+              </button>
             </div>
           ) : (
             <>
@@ -760,18 +962,38 @@ function Quiz({
               <p className="muted">নিচের সঠিক উত্তরটি নির্বাচন করুন।</p>
               <div className="answers">
                 {question.options.map((o, i) => (
-                  <button key={o} onClick={() => setAnswer(i)} className={answer === i ? 'chosen' : ''} disabled={Boolean(feedback)}>
-                    <span>{['ক', 'খ', 'গ', 'ঘ'][i]}</span>
+                  <button
+                    key={`${question.id}_${i}`}
+                    onClick={() => setAnswer(i)}
+                    className={
+                      feedback
+                        ? i === feedback.correctIndex
+                          ? 'chosen'
+                          : answer === i
+                            ? 'wrong-choice'
+                            : ''
+                        : answer === i
+                          ? 'chosen'
+                          : ''
+                    }
+                    disabled={Boolean(feedback)}
+                  >
+                    <span>{optBn[i]}</span>
                     {o}
-                    {answer === i && <CheckCircle2 size={17} />}
+                    {answer === i && !feedback && <CheckCircle2 size={17} />}
+                    {feedback && i === feedback.correctIndex && <CheckCircle2 size={17} />}
                   </button>
                 ))}
               </div>
               {feedback ? (
                 <div className={`feedback-box ${feedback.isCorrect ? 'ok' : 'bad'}`}>
-                  <b>{feedback.isCorrect ? `সঠিক! +${bn(feedback.reward)} কয়েন অর্জিত` : 'ভুল উত্তর'}</b>
-                  <p>{feedback.explanation}</p>
-                  <button className="primary-btn full" onClick={() => void loadNext()}>পরবর্তী প্রশ্ন <ArrowUpRight size={16} /></button>
+                  <b>
+                    {feedback.isCorrect
+                      ? `সঠিক! +${bn(feedback.reward)} কয়েন অর্জিত`
+                      : `ভুল উত্তর · সঠিক: ${optBn[feedback.correctIndex]}) ${question.options[feedback.correctIndex] || ''}`}
+                  </b>
+                  {feedback.explanation && <p>{feedback.explanation}</p>}
+                  <button className="primary-btn full" onClick={() => void handleAdvanceAfterFeedback()}>পরবর্তী প্রশ্ন <ArrowUpRight size={16} /></button>
                 </div>
               ) : (
                 <button
@@ -792,12 +1014,68 @@ function Quiz({
         <div className="panel quiz-side">
           <div className="side-illustration">🧠</div>
           <h3>জ্ঞানই শক্তি!</h3>
-          <p>প্রতিটি সঠিক উত্তরে আপনার ব্যালেন্স সাথে সাথেই নিরাপদে আপডেট হয়।</p>
+          <p>সঠিক উত্তর আলাদা সুরক্ষিত ভল্টে যাচাই হয় এবং একই প্রশ্নে কয়েন দিনে একবারই যোগ হয়।</p>
           <div className="mini-stat"><span>আজকের সম্পন্ন</span><b>{bn(answeredToday)}টি</b></div>
-          <div className="mini-stat"><span>দৈনিক সীমা</span><b>{bn(dailyLimit)}টি পর্যন্ত</b></div>
+          <div className="mini-stat"><span>দৈনিক সীমা</span><b>{bn(dailyLimit)}টি</b></div>
+          <div className="mini-stat"><span>অনুমোদিত প্রশ্নব্যাংক</span><b>{bn(bankSize)}টি</b></div>
+          <div className="mini-stat"><span>পরবর্তী অ্যাড</span><b>{bn(untilNextAd)}টি পরে</b></div>
           <div className="mini-stat"><span>প্রতি সঠিক উত্তর</span><b className="green-text">০.৫০ কয়েন</b></div>
         </div>
       </div>
+
+      {reportOpen && question && (
+        <div className="test-ad-backdrop" role="dialog" aria-modal="true" aria-label="ভুল প্রশ্ন রিপোর্ট">
+          <form className="panel quiz-report-modal" onSubmit={handleSubmitReport}>
+            <div className="admin-card-head">
+              <h3><Flag size={16} /> ভুল প্রশ্ন রিপোর্ট করুন</h3>
+              <button type="button" className="icon-btn" onClick={() => setReportOpen(false)} aria-label="বন্ধ করুন"><X size={16} /></button>
+            </div>
+            <p className="muted" style={{ margin: '4px 0 10px' }}>{question.question}</p>
+            <div className="quiz-report-reasons">
+              {QUIZ_REPORT_REASONS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  className={`table-btn ${reportReason === reason ? 'ok' : ''}`}
+                  onClick={() => setReportReason(reason)}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+            <label style={{ display: 'block', marginTop: 12 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, display: 'block', marginBottom: 4 }}>অতিরিক্ত মন্তব্য (ঐচ্ছিক)</span>
+              <input
+                type="text"
+                value={reportNote}
+                onChange={(e) => setReportNote(e.target.value)}
+                maxLength={200}
+                placeholder="সংক্ষেপে সমস্যাটি লিখুন..."
+                style={{ width: '100%' }}
+              />
+            </label>
+            <div className="action-cell" style={{ marginTop: 14, justifyContent: 'flex-end' }}>
+              <button type="button" className="table-btn" onClick={() => setReportOpen(false)}>বাতিল</button>
+              <button type="submit" className="primary-btn">রিপোর্ট জমা দিন</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <TestAdModal
+        open={adOpen}
+        durationSec={5}
+        title={config?.testAdsEnabled !== false ? 'কুইজ রিওয়ার্ড অ্যাড (টেস্ট মোড)' : 'কুইজ রিওয়ার্ড অ্যাড'}
+        isTestMode={config?.testAdsEnabled !== false}
+        loadingNote="পরবর্তী ৫টি প্রশ্ন আনলক করতে বিজ্ঞাপন যাচাই হচ্ছে।"
+        playingNote="বিজ্ঞাপনটি শেষ হলে পরবর্তী ৫টি প্রশ্ন সাথে সাথে খুলে যাবে।"
+        completionNote="বিজ্ঞাপন সম্পন্ন হয়েছে! নিচের বাটনে চাপলে কুইজ চালিয়ে যেতে পারবেন।"
+        safeNote="আপনার আজকের কুইজ অগ্রগতি সংরক্ষিত আছে।"
+        unlockButtonLabel="পরবর্তী ৫টি প্রশ্ন চালু করুন"
+        onComplete={handleQuizAdComplete}
+        onCancel={handleQuizAdCancel}
+        onGuardResult={onGuardResult}
+      />
     </>
   );
 }
@@ -1455,16 +1733,18 @@ function Missions({ user, summary, notify }: { user: UserProfile; summary: Dashb
 }
 
 function Profile({
-  user, summary, onLogout, notify,
+  user, summary, soundOn, onToggleSound, onLogout, notify,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
+  soundOn: boolean;
+  onToggleSound: () => void;
   onLogout: () => void;
   notify: (s: string) => void;
 }) {
   return (
     <>
-      <PageHead tag="ACCOUNT &amp; REFERRAL" title="আমার প্রোফাইল" desc="অ্যাকাউন্ট তথ্য, রেফারেল কোড ও লগআউট।" />
+      <PageHead tag="ACCOUNT &amp; REFERRAL" title="আমার প্রোফাইল" desc="অ্যাকাউন্ট তথ্য, সাউন্ড সেটিংস, রেফারেল কোড ও লগআউট।" />
       <div className="profile-layout">
         <div className="panel profile-card">
           <div className="profile-avatar">{(user.name || 'G').charAt(0)}</div>
@@ -1487,7 +1767,25 @@ function Profile({
           />
           <ReferralBox user={user} notify={notify} />
           <div className="panel profile-settings">
-            <h3>অ্যাকাউন্ট</h3>
+            <h3>সেটিংস ও অ্যাকাউন্ট</h3>
+            <button
+              type="button"
+              className="sound-setting-row"
+              role="switch"
+              aria-checked={soundOn}
+              onClick={onToggleSound}
+            >
+              <span className="sound-setting-label">
+                {soundOn ? <Volume2 size={17} /> : <VolumeX size={17} />}
+                <span>
+                  <b>সাউন্ড ইফেক্ট</b>
+                  <small>কয়েন সংগ্রহ, কুইজ ও গাছে পানি দেওয়ার শব্দ</small>
+                </span>
+              </span>
+              <span className={`sound-switch ${soundOn ? 'on' : ''}`} aria-hidden="true">
+                <i />
+              </span>
+            </button>
             <button onClick={() => notify(`রেফারেল কোড: ${user.referralCode}`)}><UserPlus size={16} /> রেফারেল কোড: {user.referralCode}<ChevronRight /></button>
             <button className="logout" onClick={onLogout}><LogOut size={16} /> লগআউট করুন<ChevronRight /></button>
           </div>

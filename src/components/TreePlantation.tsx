@@ -18,6 +18,7 @@ import {
   playPlantSound,
   playWaterSound,
   setNatureSoundEnabled,
+  subscribeSoundPreference,
 } from '../lib/natureAudio';
 import {
   computeCareStreak,
@@ -236,13 +237,13 @@ export function TreePlantation({
     prevReadyRef.current = nextReady;
   }, [myTrees, tickSec, triggerFx]);
 
+  useEffect(() => subscribeSoundPreference(setSoundOn), []);
+
   const toggleSound = () => {
-    setSoundOn((prev) => {
-      const next = !prev;
-      setNatureSoundEnabled(next);
-      notify(next ? 'প্রকৃতির সাউন্ড ইফেক্ট চালু হয়েছে' : 'সাউন্ড ইফেক্ট বন্ধ করা হয়েছে');
-      return next;
-    });
+    const next = !soundOn;
+    setSoundOn(next);
+    setNatureSoundEnabled(next);
+    notify(next ? 'সাউন্ড ইফেক্ট চালু হয়েছে' : 'সাউন্ড ইফেক্ট বন্ধ করা হয়েছে');
   };
 
   const load = useCallback(async () => {

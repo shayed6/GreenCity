@@ -3813,5 +3813,517 @@ strong,b,.stat-card>strong,.coin-hero-value strong,.wallet-balance,.cash-card st
   border:1px solid #fecaca;
 }
 
+/* === Home Bonus Ad Card (optional rewarded ad, 20-min cooldown, 5/day) === */
+.bonus-ad-card{
+  margin:14px 0 18px;
+  padding:20px 22px;
+  border-radius:22px;
+  background:linear-gradient(135deg,#ffffff 0%,#f2fbf6 58%,#fff9ea 100%);
+  border:1px solid rgba(13,122,82,.16);
+  box-shadow:0 12px 28px rgba(6,62,43,.07),inset 0 1px 0 #fff;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+}
+.bonus-ad-card.is-done{
+  background:linear-gradient(135deg,#f3fbf6 0%,#e7f6ee 100%);
+  border-color:rgba(13,122,82,.22);
+}
+.bonus-ad-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  flex-wrap:wrap;
+}
+.bonus-ad-title-wrap{
+  display:flex;
+  align-items:center;
+  gap:13px;
+  min-width:0;
+}
+.bonus-ad-orb{
+  width:46px;
+  height:46px;
+  flex-shrink:0;
+  border-radius:15px;
+  display:grid;
+  place-items:center;
+  background:linear-gradient(135deg,#0f7a53 0%,#0b5c3e 100%);
+  color:#ffe28a;
+  box-shadow:0 8px 18px rgba(15,122,83,.26);
+}
+.bonus-ad-card.is-done .bonus-ad-orb{
+  background:linear-gradient(135deg,#1b9a69 0%,#0f7a53 100%);
+  color:#fff;
+}
+.bonus-ad-title-row{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  flex-wrap:wrap;
+}
+.bonus-ad-title-row h3{
+  margin:0;
+  font-size:18px;
+  font-weight:800;
+  color:#0c3b2a;
+}
+.bonus-ad-reward-tag{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:3px 9px;
+  border-radius:8px;
+  background:#fff4d1;
+  border:1px solid #f2cf6c;
+  color:#8a5e00;
+  font-size:12px;
+  font-weight:800;
+}
+.bonus-ad-title-wrap p{
+  margin:3px 0 0;
+  font-size:13px;
+  color:#48695b;
+}
+.bonus-ad-quota{
+  text-align:right;
+  padding:8px 13px;
+  border-radius:14px;
+  background:#fff;
+  border:1px solid rgba(13,122,82,.12);
+  flex-shrink:0;
+}
+.bonus-ad-quota strong{
+  display:block;
+  font-size:18px;
+  font-weight:800;
+  color:#0f7a53;
+  line-height:1.1;
+}
+.bonus-ad-quota small{
+  font-size:11.5px;
+  color:#5f7a6f;
+  font-weight:600;
+}
+.bonus-ad-slots{
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:8px;
+}
+.bonus-ad-slot{
+  height:34px;
+  border-radius:11px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:13px;
+  font-weight:800;
+  color:#6c857a;
+  background:#edf4f0;
+  border:1px solid #d9e8e0;
+  transition:all .2s ease;
+}
+.bonus-ad-slot.current{
+  background:#fff6da;
+  border-color:#ebc45b;
+  color:#8d6100;
+  box-shadow:0 4px 10px rgba(235,196,91,.22);
+}
+.bonus-ad-slot.done{
+  background:linear-gradient(135deg,#0f7a53,#169c6a);
+  border-color:#0f7a53;
+  color:#fff;
+}
+.bonus-ad-footer{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.bonus-ad-status{
+  font-size:13px;
+  color:#385c4e;
+  font-weight:600;
+}
+.bonus-ad-status span{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+.bonus-ad-countdown b{
+  font-variant-numeric:tabular-nums;
+  color:#0f7a53;
+  font-weight:800;
+}
+.bonus-ad-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-height:44px;
+  padding:0 20px;
+  border-radius:13px;
+  border:0;
+  cursor:pointer;
+  font-family:inherit;
+  font-size:14px;
+  font-weight:800;
+  background:linear-gradient(135deg,#ffe28a 0%,#e9ab25 100%);
+  color:#052e20;
+  box-shadow:0 8px 18px rgba(233,171,37,.28);
+  transition:transform .16s ease,box-shadow .16s ease;
+}
+.bonus-ad-btn:hover:not(:disabled){
+  transform:translateY(-1px);
+  box-shadow:0 12px 22px rgba(233,171,37,.34);
+}
+.bonus-ad-btn.muted,
+.bonus-ad-btn:disabled{
+  background:#e6eee9;
+  color:#587166;
+  box-shadow:none;
+  cursor:not-allowed;
+}
+@media (max-width:640px){
+  .bonus-ad-card{padding:16px;border-radius:18px}
+  .bonus-ad-head{align-items:flex-start}
+  .bonus-ad-quota{align-self:flex-start}
+  .bonus-ad-btn{width:100%}
+}
 
+/* === Global Sound Effects Toggle (Topbar + Profile Settings) === */
+.topbar-sound-btn.sound-on{
+  color:#0f7a53;
+  background:#edf9f2;
+  border-color:rgba(15,122,83,.22);
+}
+.topbar-sound-btn.sound-off{
+  color:#6c7d76;
+  background:#f2f5f3;
+}
+.sound-setting-row{
+  display:flex!important;
+  align-items:center!important;
+  justify-content:space-between!important;
+  gap:12px!important;
+  text-align:left!important;
+}
+.sound-setting-label{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-width:0;
+}
+.sound-setting-label > span{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+.sound-setting-label b{
+  font-size:14px;
+  font-weight:700;
+  color:#11392a;
+}
+.sound-setting-label small{
+  font-size:12px;
+  font-weight:500;
+  color:#5c756b;
+}
+.sound-switch{
+  position:relative;
+  width:42px;
+  height:24px;
+  flex-shrink:0;
+  border-radius:999px;
+  background:#cfdcd5;
+  transition:background .2s ease;
+}
+.sound-switch i{
+  position:absolute;
+  top:3px;
+  left:3px;
+  width:18px;
+  height:18px;
+  border-radius:50%;
+  background:#fff;
+  box-shadow:0 2px 5px rgba(0,0,0,.18);
+  transition:transform .2s ease;
+}
+.sound-switch.on{
+  background:#0f7a53;
+}
+.sound-switch.on i{
+  transform:translateX(18px);
+}
 
+/* === Quiz Bank Upload, Report Button/Modal, and 5-Question Ad Gate === */
+.quiz-report-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:5px 10px;
+  border-radius:8px;
+  border:1px solid #f0caca;
+  background:#fff6f6;
+  color:#b42318;
+  font-family:inherit;
+  font-size:12px;
+  font-weight:700;
+  cursor:pointer;
+}
+.quiz-report-btn.done{
+  border-color:#c9e4d7;
+  background:#eff9f4;
+  color:#0f7a53;
+  cursor:default;
+}
+.quiz-ad-gate{
+  text-align:center;
+  padding:28px 18px;
+  display:grid;
+  justify-items:center;
+  gap:10px;
+}
+.answers button.wrong-choice{
+  border-color:#e58b8b!important;
+  background:#fff5f5!important;
+  color:#9a1f1f!important;
+}
+.quiz-report-modal{
+  width:min(460px,92vw);
+  background:#fff;
+  border-radius:20px;
+  padding:20px;
+  box-shadow:0 24px 60px rgba(0,0,0,.22);
+}
+.quiz-report-reasons{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.admin-quiz-wrap{
+  display:grid;
+  gap:16px;
+}
+.quiz-admin-stats{
+  margin-bottom:0;
+}
+.quiz-import-panel .quiz-import-toolbar{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  flex-wrap:wrap;
+  margin:12px 0 10px;
+}
+.quiz-import-textarea{
+  width:100%;
+  min-height:118px;
+  padding:12px;
+  border-radius:12px;
+  border:1px solid #cfe0d7;
+  background:#f8fbf9;
+  font-family:inherit;
+  font-size:13px;
+  line-height:1.5;
+  resize:vertical;
+}
+.quiz-import-summary{
+  margin-top:10px;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+  font-size:12.5px;
+}
+.quiz-import-summary .pill-ok,
+.quiz-import-summary .pill-warn,
+.quiz-import-summary .pill-err{
+  padding:4px 10px;
+  border-radius:8px;
+  font-weight:700;
+}
+.quiz-import-summary .pill-ok{background:#e7f6ee;color:#0f7a53}
+.quiz-import-summary .pill-warn{background:#fff4d8;color:#8a5e00}
+.quiz-import-summary .pill-err{background:#feeceb;color:#b42318}
+.quiz-import-summary details{
+  width:100%;
+  background:#f7faf8;
+  border:1px solid #dde9e2;
+  border-radius:10px;
+  padding:8px 12px;
+  font-size:12px;
+}
+.quiz-filter-tabs{
+  display:flex;
+  flex-wrap:wrap;
+  gap:7px;
+  margin-top:8px;
+}
+.quiz-admin-list{
+  max-height:520px;
+  overflow-y:auto;
+}
+.quiz-admin-row{
+  align-items:flex-start!important;
+  gap:10px;
+}
+.quiz-admin-row small{
+  display:block;
+  margin-top:3px;
+}
+
+/* Admin Check-In Diagnostics */
+.diag-panel{
+  margin-bottom:18px;
+}
+.diag-actions{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  align-items:center;
+}
+.diag-repair-btn{
+  border-color:#0f7a53!important;
+  color:#0f7a53!important;
+  background:#effaf4!important;
+}
+.diag-banner{
+  margin-top:12px;
+  display:flex;
+  align-items:flex-start;
+  gap:9px;
+  padding:11px 14px;
+  border-radius:12px;
+  font-size:13px;
+  line-height:1.5;
+}
+.diag-banner.diag-ok{
+  background:#e9f8f0;
+  border:1px solid #b5e4cb;
+  color:#0b5d3f;
+}
+.diag-banner.diag-bad{
+  background:#fef2f2;
+  border:1px solid #fecaca;
+  color:#991b1b;
+}
+.diag-body{
+  margin-top:16px;
+  display:grid;
+  gap:16px;
+}
+.diag-summary-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
+}
+@media (max-width:760px){
+  .diag-summary-grid{
+    grid-template-columns:1fr;
+  }
+}
+.diag-card{
+  background:#f8fbf9;
+  border:1px solid #d7e8dc;
+  border-radius:14px;
+  padding:13px 15px;
+  display:grid;
+  gap:7px;
+}
+.diag-card-title{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:13px;
+  font-weight:700;
+  color:#064e3b;
+  padding-bottom:6px;
+  border-bottom:1px solid #e2eee6;
+}
+.diag-kv{
+  display:flex;
+  justify-content:space-between;
+  align-items:flex-start;
+  gap:10px;
+  flex-wrap:wrap;
+  font-size:12.5px;
+}
+.diag-kv span{
+  color:#4c6e5e;
+}
+.diag-kv b{
+  color:#113023;
+  text-align:right;
+}
+.diag-subtext{
+  font-size:11.5px;
+  color:#5b7a6b;
+  margin-top:2px;
+}
+.diag-break{
+  word-break:break-all;
+}
+.diag-fields-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.diag-fields-head h4{
+  margin:0;
+  font-size:15px;
+  color:#064e3b;
+  word-break:break-all;
+}
+.diag-counts{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+.diag-table td,.diag-table th{
+  font-size:12.5px;
+  vertical-align:top;
+}
+.diag-row-bad td{
+  background:#fff6f6;
+}
+.diag-console-guide{
+  background:#fff9eb;
+  border:1px solid #f5d88b;
+  border-radius:14px;
+  padding:14px 18px;
+  font-size:13px;
+  line-height:1.65;
+  color:#5c3d00;
+}
+.diag-console-guide h4{
+  margin:0 0 8px;
+  font-size:14.5px;
+  color:#4a3000;
+}
+.diag-console-guide ol,.diag-console-guide ul{
+  margin:6px 0 0;
+  padding-left:20px;
+}
+.diag-console-guide li{
+  margin-bottom:5px;
+}
+.diag-console-guide code{
+  background:rgba(120,53,15,.08);
+  padding:1px 5px;
+  border-radius:5px;
+  font-size:12px;
+}
+.spin-icon{
+  animation:diag-spin 1s linear infinite;
+}
+@keyframes diag-spin{
+  from{transform:rotate(0deg)}
+  to{transform:rotate(360deg)}
+}
+.mono{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+}

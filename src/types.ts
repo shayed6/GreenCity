@@ -27,6 +27,14 @@ export const TV_WATCH_INTERVAL_SECONDS = 1200; // 20 minutes
 export const TV_WATCH_REWARD_CENTS = 100; // 1 coin
 export const TV_WATCH_DAILY_CLAIM_LIMIT = 72; // max 20-min windows in 24 hours
 
+export const BONUS_AD_REWARD_CENTS = 100; // 1 coin per completed bonus ad
+export const BONUS_AD_DAILY_LIMIT = 5; // max 5 bonus ads per BD day
+export const BONUS_AD_COOLDOWN_SECONDS = 1200; // 20 minutes between bonus ads
+
+export const QUIZ_DAILY_LIMIT = 100; // max 100 quiz attempts per BD day
+export const QUIZ_AD_INTERVAL = 5; // rewarded ad prompt after every 5 questions
+export const QUIZ_REWARD_CENTS = 50; // 0.50 coin per correct answer
+
 export interface TvWatchSession {
   uid: string;
   channelId: string;
@@ -138,6 +146,9 @@ export interface UserProfile {
   scratchIndex: number;
   lastScratchDay: number;
   lastScratchDate: string;
+  bonusDay: number;
+  bonusCount: number;
+  lastBonusAtMs: number | null;
   quizCorrectTotal: number;
   isBanned: boolean;
   createdAt: string;

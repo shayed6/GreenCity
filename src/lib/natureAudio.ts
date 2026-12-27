@@ -1,4 +1,5 @@
 const SOUND_PREF_KEY = 'gc_nature_sound';
+const SOUND_EVENT_NAME = 'gc-sound-pref';
 
 let audioCtx: AudioContext | null = null;
 
@@ -32,6 +33,119 @@ export function setNatureSoundEnabled(enabled: boolean): void {
     localStorage.setItem(SOUND_PREF_KEY, enabled ? 'on' : 'off');
   } catch {
     // ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<boolean>(SOUND_EVENT_NAME, { detail: enabled }));
+  }
+}
+
+export function subscribeSoundPreference(listener: (enabled: boolean) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const onCustom = (ev: Event) => {
+    const detail = (ev as CustomEvent<boolean>).detail;
+    listener(typeof detail === 'boolean' ? detail : isNatureSoundEnabled());
+  };
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key === SOUND_PREF_KEY) {
+      listener(ev.newValue !== 'off');
+    }
+  };
+  window.addEventListener(SOUND_EVENT_NAME, onCustom);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(SOUND_EVENT_NAME, onCustom);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+/** Bright double bell chime when collecting coins. */
+export function playCoinSound(): void {
+  if (!isNatureSoundEnabled()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { offset: 0, hz: 987.77, dur: 0.24, peak: 0.065 }, // B5
+    { offset: 0.08, hz: 1318.51, dur: 0.42, peak: 0.075 }, // E6
+  ];
+  for (const n of notes) {
+    const t = now + n.offset;
+    const osc = ctx.createOscillator();
+    const over = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const overGain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(n.hz, t);
+    over.type = 'triangle';
+    over.frequency.setValueAtTime(n.hz * 2, t);
+    overGain.gain.value = 0.12;
+
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(n.peak, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + n.dur);
+
+    osc.connect(gain);
+    over.connect(overGain);
+    overGain.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    over.start(t);
+    osc.stop(t + n.dur + 0.03);
+    over.stop(t + n.dur + 0.03);
+  }
+}
+
+/** Crisp uplifting major triad when a quiz answer is correct. */
+export function playQuizCorrectSound(): void {
+  if (!isNatureSoundEnabled()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const chord = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+  chord.forEach((hz, idx) => {
+    const t = now + idx * 0.065;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = idx === chord.length - 1 ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(hz, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(0.06, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + (idx === chord.length - 1 ? 0.5 : 0.28));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.52);
+  });
+}
+
+/** Gentle low two-note cue when a quiz answer is incorrect. */
+export function playQuizWrongSound(): void {
+  if (!isNatureSoundEnabled()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { offset: 0, startHz: 293.66, endHz: 261.63, dur: 0.2 },
+    { offset: 0.14, startHz: 220.0, endHz: 196.0, dur: 0.28 },
+  ];
+  for (const n of notes) {
+    const t = now + n.offset;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(n.startHz, t);
+    osc.frequency.exponentialRampToValueAtTime(n.endHz, t + n.dur);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(0.055, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + n.dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + n.dur + 0.03);
   }
 }
 

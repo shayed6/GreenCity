@@ -78,6 +78,14 @@ export function getFirebaseProjectIdClient(): string {
   return firebaseConfig.projectId;
 }
 
+export function getFirebaseClientInfo(): { projectId: string; authDomain: string; databaseId: string } {
+  return {
+    projectId: firebaseConfig.projectId,
+    authDomain: firebaseConfig.authDomain,
+    databaseId: '(default)',
+  };
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -115,14 +123,20 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     },
   };
   console.error('Firestore Error:', JSON.stringify(info));
-  throw new Error(friendlyFirestoreError(error));
+  throw new Error(friendlyFirestoreError(error, { operationType, path, emailVerified: user?.emailVerified }));
 }
 
-export function friendlyFirestoreError(err: unknown): string {
+export function friendlyFirestoreError(
+  err: unknown,
+  ctx?: { operationType?: OperationType; path?: string | null; emailVerified?: boolean }
+): string {
   const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
   switch (code) {
-    case 'permission-denied':
-      return 'Firestore অনুমতি নেই (Missing or insufficient permissions): Firebase Console (greencity-b0670) → Firestore Database → Rules-এ firestore.rules ফাইলটি পেস্ট করে Publish করুন এবং ইমেইল ভেরিফাই আছে কি না দেখুন।';
+    case 'permission-denied': {
+      const where = ctx?.path ? ` • পথ: ${ctx.path}${ctx.operationType ? ` (${ctx.operationType})` : ''}` : '';
+      const verifiedHint = ctx?.emailVerified === false ? ' • ইমেইল ভেরিফাই করা নেই (ভেরিফাই করে রিফ্রেশ বা পুনরায় লগইন করুন)' : '';
+      return `Firestore অনুমতি নেই (${code})${where}${verifiedHint}।`;
+    }
     case 'unavailable':
       return 'Firestore সার্ভারে সংযোগ পাওয়া যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।';
     case 'failed-precondition':
