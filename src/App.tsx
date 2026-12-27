@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Leaf, LayoutDashboard, CircleHelp, Gift, TreePine, Wallet, Tv, Trophy,
   Target, UserRound, Menu, Bell, ChevronRight, Coins, Sprout,
   Play, CheckCircle2, ArrowUpRight, Copy, UserPlus,
-  Sparkles, CalendarCheck, ShieldCheck, LogOut, X, ShieldAlert, Calculator, Share2, Footprints,
+  Sparkles, ShieldCheck, LogOut, X, ShieldAlert, Calculator, Share2, Footprints,
   Volume2, VolumeX, Flag, RefreshCw
 } from 'lucide-react';
 import {
@@ -18,6 +18,7 @@ import {
   type FirebaseUser,
 } from './lib/firebase';
 import {
+  bdDayNow,
   claimDailyCheckin,
   claimDailyScratch,
   ensureUserProfile,
@@ -116,6 +117,8 @@ function App() {
   const [adPopupOpen, setAdPopupOpen] = useState(false);
   const [coinBurst, setCoinBurst] = useState<{ seq: number; label: string }>({ seq: 0, label: '' });
   const [soundOn, setSoundOn] = useState<boolean>(() => isNatureSoundEnabled());
+  const autoBonusAttemptedRef = useRef<string | null>(null);
+  const tabIdRef = useRef<string>(`${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
 
   useEffect(() => subscribeSoundPreference(setSoundOn), []);
 
@@ -229,6 +232,108 @@ function App() {
   const refreshMeVoid = useCallback(async () => {
     await refreshMe(false);
   }, [refreshMe]);
+
+  // Automatic daily login bonus (+0.25 coin, once per BD day) using existing claimDailyCheckin
+  useEffect(() => {
+    if (!user || !summary || !adGuard) return;
+    if (adGuard.blocked) return; // Do not award coins when ad blocker is active
+    if (!user.emailVerified || user.isBanned) return;
+
+    const bdDay = summary.bdDay || bdDayNow();
+    const keySuffix = `${user.id}_${bdDay}`;
+    const doneKey = `gc_auto_login_bonus_done_${keySuffix}`;
+    const lockKey = `gc_auto_login_bonus_lock_${keySuffix}`;
+
+    const markDone = () => {
+      try {
+        localStorage.setItem(doneKey, '1');
+        localStorage.removeItem(lockKey);
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    if (summary.checkedInToday || user.lastCheckinDay >= bdDay) {
+      markDone();
+      return;
+    }
+
+    if (autoBonusAttemptedRef.current === keySuffix) return;
+
+    try {
+      if (localStorage.getItem(doneKey) === '1') {
+        autoBonusAttemptedRef.current = keySuffix;
+        return;
+      }
+      const existingLock = localStorage.getItem(lockKey);
+      if (existingLock) {
+        const lockTs = Number(existingLock.split(':')[0] || 0);
+        if (Number.isFinite(lockTs) && Date.now() - lockTs < 30_000) {
+          return; // Another tab is already claiming today's bonus
+        }
+      }
+    } catch {
+      // proceed to server-side transaction which strictly prevents duplicates
+    }
+
+    const fbUser = getFirebaseAuth()?.currentUser;
+    if (!fbUser || fbUser.uid !== user.id) return;
+
+    const myLockVal = `${Date.now()}:${tabIdRef.current}`;
+    try {
+      localStorage.setItem(lockKey, myLockVal);
+      if (localStorage.getItem(lockKey) !== myLockVal) {
+        return; // Lost race with another tab
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    autoBonusAttemptedRef.current = keySuffix;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        await claimDailyCheckin(fbUser);
+        markDone();
+        if (!cancelled) {
+          triggerCoinRain('+০.২৫ কয়েন');
+          notify('আজকের লগইন বোনাস +০.২৫ কয়েন');
+          await refreshMe(false);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('ইতিমধ্যেই সম্পন্ন')) {
+          markDone();
+          return;
+        }
+        try {
+          if (localStorage.getItem(lockKey) === myLockVal) {
+            localStorage.removeItem(lockKey);
+          }
+        } catch {
+          // ignore
+        }
+        console.warn('Auto login bonus skipped:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user?.id,
+    user?.emailVerified,
+    user?.isBanned,
+    user?.lastCheckinDay,
+    summary?.bdDay,
+    summary?.checkedInToday,
+    adGuard?.blocked,
+    adGuard,
+    notify,
+    refreshMe,
+    triggerCoinRain,
+  ]);
 
   useEffect(() => {
     const auth = getFirebaseAuth();
@@ -346,22 +451,6 @@ function App() {
     setMenu(false);
   };
 
-  const handleCheckIn = async () => {
-    const ok = await verifyAdBlock(true);
-    if (!ok) {
-      notify('কয়েন পেতে অ্যাডব্লকার বন্ধ করুন');
-      return;
-    }
-    try {
-      const res = await claimDailyCheckin(requireCurrentFbUser());
-      triggerCoinRain(`+${bn(res.reward)} কয়েন`);
-      notify(`চেক-ইন সম্পন্ন! +${bn(res.reward)} কয়েন যোগ হয়েছে`);
-      await refreshMe();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'চেক-ইন ব্যর্থ');
-    }
-  };
-
   const initial = (user.name || 'G').charAt(0);
 
   return (
@@ -457,7 +546,6 @@ function App() {
               onRefreshMe={refreshMeVoid}
               onCoinEarn={triggerCoinRain}
               notify={notify}
-              onCheck={handleCheckIn}
               go={go}
               pulseKey={coinBurst.seq}
             />
@@ -575,7 +663,7 @@ function PageHead({ tag, title, desc, action }: { tag: string; title: string; de
 }
 
 function Home({
-  user, summary, config, adGuard, adGuardChecking, onVerifyAdBlock, onGuardResult, onRefreshMe, onCoinEarn, notify, onCheck, go, pulseKey,
+  user, summary, config, adGuard, adGuardChecking, onVerifyAdBlock, onGuardResult, onRefreshMe, onCoinEarn, notify, go, pulseKey,
 }: {
   user: UserProfile;
   summary: DashboardSummary | null;
@@ -587,14 +675,11 @@ function Home({
   onRefreshMe: () => Promise<void>;
   onCoinEarn: (label?: string) => void;
   notify: (s: string) => void;
-  onCheck: () => void;
   go: (p: Page) => void;
   pulseKey?: number;
 }) {
   const { display: animBalance, popping: heroPop } = useAnimatedCoinValue(user.coinBalance, pulseKey || 0);
   const coinParts = splitBnCoin(animBalance);
-  const checked = Boolean(summary?.checkedInToday);
-  const adBlocked = Boolean(adGuard?.blocked);
   const refPct = Math.min(100, Math.round((user.totalEarnedCents / REFERRAL_THRESHOLD_CENTS) * 100));
   return (
     <>
@@ -617,34 +702,6 @@ function Home({
             <button type="button" className="btn-gold" onClick={() => go('trees')}>গাছ লাগান <ArrowUpRight size={16} /></button>
             <button type="button" className="btn-glass" onClick={() => go('wallet')}>ওয়ালেট</button>
           </div>
-        </div>
-
-        <div className={`home-checkin-card ${checked ? 'is-done' : ''}`}>
-          <div className="checkin-card-top">
-            <div className="checkin-icon-orb"><CalendarCheck size={24} /></div>
-            <div>
-              <h3>ডেইলি চেক-ইন</h3>
-              <p>বাংলাদেশ সময় দিনে ১ বার</p>
-            </div>
-          </div>
-          <div className="checkin-reward-box">
-            <span>আজকের উপহার</span>
-            <strong>+{bn(config?.dailyCheckinCoin ?? 0.25)} কয়েন</strong>
-          </div>
-          <button
-            type="button"
-            className={`checkin-cta-btn ${checked || adBlocked ? 'done' : ''}`}
-            disabled={checked || adBlocked}
-            onClick={onCheck}
-          >
-            {checked ? (
-              <><CheckCircle2 size={17} /> আজকের চেক-ইন সম্পন্ন</>
-            ) : adBlocked ? (
-              <>অ্যাডব্লকার বন্ধ করুন</>
-            ) : (
-              <><Sparkles size={17} /> এখনই সংগ্রহ করুন</>
-            )}
-          </button>
         </div>
       </section>
 
@@ -1712,7 +1769,7 @@ function Missions({ user, summary, notify }: { user: UserProfile; summary: Dashb
           <span className="pill light">আজকের অগ্রগতি</span>
           <h2>{bn(doneCount)} / ৩টি দৈনিক মিশন সম্পন্ন</h2>
           <div className="progress progress-animated"><i style={{ width: `${pct}%` }} /></div>
-          <small>চেক-ইন, স্ক্র্যাচ এবং কুইজ সম্পন্ন করুন।</small>
+          <small>লগইন বোনাস, স্ক্র্যাচ এবং কুইজ সম্পন্ন করুন।</small>
         </div>
         <div className="mission-medal">🏅</div>
       </div>
@@ -1723,7 +1780,7 @@ function Missions({ user, summary, notify }: { user: UserProfile; summary: Dashb
 
       <div className="section-title"><div><span className="eyebrow">ACHIEVEMENTS</span><h3>ব্যাজসমূহ</h3></div></div>
       <div className="badge-grid">
-        <div className={`badge-card ${summary?.checkedInToday ? '' : 'locked'}`}><span>📅</span><b>নিয়মিত সদস্য</b><small>ডেইলি চেক-ইন সম্পন্ন</small></div>
+        <div className={`badge-card ${summary?.checkedInToday ? '' : 'locked'}`}><span>📅</span><b>নিয়মিত সদস্য</b><small>আজকের লগইন বোনাস প্রাপ্ত</small></div>
         <div className={`badge-card ${summary?.scratchClaimedToday ? '' : 'locked'}`}><span>🎁</span><b>ভাগ্যবান</b><small>স্ক্র্যাচ কার্ড সম্পন্ন</small></div>
         <div className={`badge-card ${user.quizCorrectTotal >= 1 ? '' : 'locked'}`}><span>🧠</span><b>সবুজ জ্ঞানী</b><small>সঠিক কুইজ উত্তর</small></div>
         <div className={`badge-card ${(summary?.treeCount || 0) >= 1 ? '' : 'locked'}`}><span>🌳</span><b>বৃক্ষপ্রেমী</b><small>প্রথম গাছ রোপণ</small></div>

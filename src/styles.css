@@ -1396,10 +1396,10 @@ strong,b,.stat-card>strong,.coin-hero-value strong,.wallet-balance,.cash-card st
 }
 .btn-glass:hover{background:rgba(255,255,255,.22);transform:translateY(-1px)}
 
-/* === Home Hero: Big Coin Card + Daily Check-in Card === */
+/* === Home Hero: Big Coin Card === */
 .hero-dashboard-grid{
   display:grid;
-  grid-template-columns:1.35fr .85fr;
+  grid-template-columns:1fr;
   gap:16px;
   align-items:stretch;
 }
