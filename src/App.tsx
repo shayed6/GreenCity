@@ -243,11 +243,13 @@ function App() {
     const keySuffix = `${user.id}_${bdDay}`;
     const doneKey = `gc_auto_login_bonus_done_${keySuffix}`;
     const lockKey = `gc_auto_login_bonus_lock_${keySuffix}`;
+    const deniedSessionKey = `gc_auto_login_bonus_denied_${keySuffix}`;
 
     const markDone = () => {
       try {
         localStorage.setItem(doneKey, '1');
         localStorage.removeItem(lockKey);
+        sessionStorage.removeItem(deniedSessionKey);
       } catch {
         // ignore storage errors
       }
@@ -261,7 +263,7 @@ function App() {
     if (autoBonusAttemptedRef.current === keySuffix) return;
 
     try {
-      if (localStorage.getItem(doneKey) === '1') {
+      if (localStorage.getItem(doneKey) === '1' || sessionStorage.getItem(deniedSessionKey) === '1') {
         autoBonusAttemptedRef.current = keySuffix;
         return;
       }
@@ -306,6 +308,13 @@ function App() {
         if (msg.includes('ইতিমধ্যেই সম্পন্ন')) {
           markDone();
           return;
+        }
+        if (msg.includes('permission-denied')) {
+          try {
+            sessionStorage.setItem(deniedSessionKey, '1');
+          } catch {
+            // ignore
+          }
         }
         try {
           if (localStorage.getItem(lockKey) === myLockVal) {

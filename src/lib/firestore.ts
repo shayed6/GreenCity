@@ -540,13 +540,25 @@ async function assertEmailVerifiedFresh(fbUser: FirebaseUser, actionLabel: strin
   }
 }
 
+function isRuleSafeHttpsUrl(val: unknown): boolean {
+  if (val === null) return true;
+  return typeof val === 'string' && val.length >= 8 && val.length <= 500 && /^https:\/\/.+/.test(val);
+}
+
+function isRuleValidId(val: unknown): boolean {
+  return typeof val === 'string' && val.length >= 1 && val.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(val);
+}
+
 function findInvalidUserShapeFields(u: DocumentData): string[] {
   const issues: string[] = [];
   const isInt = (v: unknown) => typeof v === 'number' && Number.isInteger(v);
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(u, k);
   if (typeof u.uid !== 'string' || u.uid.length > 128) issues.push('uid');
   if (typeof u.email !== 'string' || u.email.length > 160) issues.push('email');
   if (typeof u.name !== 'string' || u.name.length < 1 || u.name.length > 80) issues.push('name');
+  if (has('avatarUrl') && !isRuleSafeHttpsUrl(u.avatarUrl)) issues.push('avatarUrl');
   if (typeof u.referralCode !== 'string' || !/^[A-Z0-9]{6,16}$/.test(u.referralCode)) issues.push('referralCode');
+  if (has('referredByUid') && u.referredByUid !== null && !isRuleValidId(u.referredByUid)) issues.push('referredByUid');
   if (!isInt(u.coinCents) || (u.coinCents as number) < 0) issues.push('coinCents');
   if (!isInt(u.totalEarnedCents) || (u.totalEarnedCents as number) < 0) issues.push('totalEarnedCents');
   if (!isInt(u.bdtPaisa) || (u.bdtPaisa as number) < 0) issues.push('bdtPaisa');
@@ -560,7 +572,7 @@ function findInvalidUserShapeFields(u: DocumentData): string[] {
   if (typeof u.lastLedgerId !== 'string' || u.lastLedgerId.length > 128) issues.push('lastLedgerId');
   if (!isInt(u.lastLedgerDeltaCents)) issues.push('lastLedgerDeltaCents');
   if (typeof u.isBanned !== 'boolean') issues.push('isBanned');
-  if (!u.createdAt) issues.push('createdAt');
+  if (!(u.createdAt instanceof Timestamp)) issues.push('createdAt');
   return issues;
 }
 
@@ -637,7 +649,11 @@ export async function claimDailyCheckin(fbUser: FirebaseUser): Promise<{ reward:
       return { reward: centsToNum(delta), streak: nextStreak };
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/ledger/${ledgerId}`);
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `tx[users/${uid} + users/${uid}/ledger/${ledgerId} + leaderboard/${uid}]`
+    );
   }
 }
 
@@ -1028,17 +1044,27 @@ export async function submitQuizAnswer(
     nextAttemptsToday = await runTransaction(db, async (tx) => {
       const attRef = doc(db, 'quiz_attempts', attemptId);
       const userRef = doc(db, 'users', uid);
+      const qRef = doc(db, 'quiz_questions', questionId);
 
-      const [attSnap, userSnap] = await Promise.all([tx.get(attRef), tx.get(userRef)]);
+      const [attSnap, userSnap, qSnap] = await Promise.all([tx.get(attRef), tx.get(userRef), tx.get(qRef)]);
       if (attSnap.exists()) {
         throw new Error('এই প্রশ্নের উত্তর আজ ইতিমধ্যেই জমা দেওয়া হয়েছে।');
       }
       if (!userSnap.exists()) {
         throw new Error('প্রোফাইল পাওয়া যায়নি।');
       }
+      if (!qSnap.exists() || qSnap.data().isActive !== true) {
+        invalidateQuizCache();
+        throw new Error('এই প্রশ্নটি বর্তমানে সক্রিয় নেই। নতুন প্রশ্ন লোড করতে পেজ রিফ্রেশ করুন।');
+      }
 
       const u = userSnap.data();
       if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+
+      const badFields = findInvalidUserShapeFields(u);
+      if (badFields.length > 0) {
+        throw new Error(`প্রোফাইলের পুরনো ডেটা আপডেট করা দরকার (অসম্পূর্ণ/ভুল ফিল্ড: ${badFields.join(', ')})।`);
+      }
 
       const prevQuizDay = Math.round(Number(u.quizDay || 0));
       const prevAttempts = Math.round(Number(u.quizAttemptsToday || 0));
@@ -1110,6 +1136,11 @@ export async function submitQuizAnswer(
 
         const u = userSnap.data();
         if (u.isBanned) throw new Error('আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+
+        const badFields = findInvalidUserShapeFields(u);
+        if (badFields.length > 0) {
+          throw new Error(`প্রোফাইলের পুরনো ডেটা আপডেট করা দরকার (অসম্পূর্ণ/ভুল ফিল্ড: ${badFields.join(', ')})।`);
+        }
 
         const nextCoinCents = Math.round(Number(u.coinCents || 0)) + rewardCents;
         const nextTotalEarned = Math.round(Number(u.totalEarnedCents || 0)) + rewardCents;
@@ -3942,6 +3973,13 @@ export interface RepairUserProfileResult {
   messageBn: string;
 }
 
+export interface UsersDocWriteProbeResult {
+  ok: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+  messageBn: string;
+}
+
 const IMMUTABLE_USER_RULE_KEYS = new Set(['uid', 'email', 'referralCode', 'createdAt']);
 
 function formatFieldValuePreview(val: unknown): string {
@@ -4123,13 +4161,44 @@ function buildUserFieldChecks(u: DocumentData, fbUser: FirebaseUser): Diagnostic
       defaultDisplay: 'বর্তমান সময় (timestamp)',
       check: (v) => (v instanceof Timestamp ? null : 'Firestore timestamp হতে হবে'),
     },
+    {
+      key: 'avatarUrl',
+      labelBn: 'avatarUrl (ঐচ্ছিক)',
+      expectedTypeBn: 'অনুপস্থিত, null, বা https:// URL (৮–৫০০ অক্ষর)',
+      firestoreConsoleType: 'string / null (বা ফিল্ডটি মুছে দিন)',
+      defaultDisplay: 'ফিল্ডটি মুছে দিন বা null',
+      check: (v) => (isRuleSafeHttpsUrl(v) ? null : 'খালি স্ট্রিং বা অ-https লিংক থাকলে isValidUserShape ফেল করে'),
+    },
+    {
+      key: 'referredByUid',
+      labelBn: 'referredByUid (ঐচ্ছিক)',
+      expectedTypeBn: 'অনুপস্থিত, null, বা বৈধ UID (a-z, A-Z, 0-9, _, -)',
+      firestoreConsoleType: 'string / null (বা ফিল্ডটি মুছে দিন)',
+      defaultDisplay: 'ফিল্ডটি মুছে দিন বা null',
+      check: (v) => (v === null || isRuleValidId(v) ? null : 'খালি স্ট্রিং বা অবৈধ অক্ষর থাকলে isValidUserShape ফেল করে'),
+    },
   ];
+
+  const OPTIONAL_KEYS = new Set(['avatarUrl', 'referredByUid']);
 
   return specs.map((spec) => {
     const present = Object.prototype.hasOwnProperty.call(u, spec.key);
     const val = present ? u[spec.key] : undefined;
     const immutableByRules = IMMUTABLE_USER_RULE_KEYS.has(spec.key);
     if (!present) {
+      if (OPTIONAL_KEYS.has(spec.key)) {
+        return {
+          key: spec.key,
+          labelBn: spec.labelBn,
+          expectedTypeBn: spec.expectedTypeBn,
+          firestoreConsoleType: spec.firestoreConsoleType,
+          status: 'ok' as const,
+          actualTypeBn: 'অনুপস্থিত (অনুমোদিত)',
+          valuePreview: '— (নেই, ঐচ্ছিক)',
+          defaultDisplay: spec.defaultDisplay,
+          immutableByRules: false,
+        };
+      }
       return {
         key: spec.key,
         labelBn: spec.labelBn,
@@ -4417,6 +4486,28 @@ export async function repairMissingUserFields(fbUser: FirebaseUser): Promise<Rep
       errorCode: code,
       errorMessage: msg,
       messageBn: `প্রোফাইল মেরামত ব্যর্থ (${code || 'error'}): firestore.rules এই আপডেটটি আটকিয়ে দিয়েছে। নিচের Console নির্দেশনা অনুসরণ করুন।`,
+    };
+  }
+}
+
+export async function probeUsersDocWrite(fbUser: FirebaseUser): Promise<UsersDocWriteProbeResult> {
+  const db = requireDb();
+  const uid = fbUser.uid;
+  try {
+    await updateDoc(doc(db, 'users', uid), { updatedAt: serverTimestamp() });
+    return {
+      ok: true,
+      messageBn:
+        'users/{uid} ডকুমেন্টে একক আপডেট সফল হয়েছে! এর অর্থ isValidUserShape, অপরিবর্তনীয় ফিল্ড (uid, email, referralCode, createdAt) এবং isAdmin() সব ঠিক আছে। তাই লগইন বোনাস ও কুইজের permission-denied সমস্যাটি users/{uid} ডকের নয় — এটি ledger/checkin_{day} বা quiz_attempts ডকুমেন্টের Published Rules (যেমন bdDayNow(), string(bdDayNow()), getAfter(), অথবা quiz_questions.isActive) যাচাইয়ে আটকাচ্ছে।',
+    };
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined;
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      errorCode: code,
+      errorMessage: msg,
+      messageBn: `users/{uid} একক আপডেট ব্যর্থ হয়েছে (${code || 'error'})! এর অর্থ সমস্যাটি ledger বা quiz_attempts-এ নয় — সরাসরি users/${uid} ডকুমেন্টের কোনো ফিল্ড (যেমন avatarUrl, referredByUid, createdAt, referralCode) অথবা Console-এ Published Rules-এর users/{uid} আপডেট শর্তে আটকাচ্ছে।`,
     };
   }
 }

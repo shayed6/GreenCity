@@ -14,9 +14,11 @@ import {
 import { getFirebaseAuth } from '../lib/firebase';
 import {
   inspectCheckinDiagnostics,
+  probeUsersDocWrite,
   repairMissingUserFields,
   type CheckinDiagnosticsReport,
   type RepairUserProfileResult,
+  type UsersDocWriteProbeResult,
 } from '../lib/firestore';
 
 interface Props {
@@ -49,8 +51,10 @@ function formatBdTime(iso: string | null): string {
 export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
   const [busy, setBusy] = useState(false);
   const [repairBusy, setRepairBusy] = useState(false);
+  const [probeBusy, setProbeBusy] = useState(false);
   const [report, setReport] = useState<CheckinDiagnosticsReport | null>(null);
   const [repairResult, setRepairResult] = useState<RepairUserProfileResult | null>(null);
+  const [probeResult, setProbeResult] = useState<UsersDocWriteProbeResult | null>(null);
   const [topError, setTopError] = useState('');
 
   const runCheck = async () => {
@@ -91,6 +95,16 @@ export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
       const refreshed = await inspectCheckinDiagnostics(fbUser);
       setReport(refreshed);
       if (res.ok) {
+        try {
+          for (let i = sessionStorage.length - 1; i >= 0; i--) {
+            const k = sessionStorage.key(i);
+            if (k && k.startsWith('gc_auto_login_bonus_denied_')) {
+              sessionStorage.removeItem(k);
+            }
+          }
+        } catch {
+          // ignore
+        }
         await onRefreshMe();
       }
     } catch (err) {
@@ -99,6 +113,27 @@ export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
       notify(msg);
     } finally {
       setRepairBusy(false);
+    }
+  };
+
+  const runUsersProbe = async () => {
+    const fbUser = getFirebaseAuth()?.currentUser;
+    if (!fbUser) {
+      setTopError('কোনো সক্রিয় Firebase লগইন সেশন পাওয়া যায়নি। আগে লগইন করুন।');
+      return;
+    }
+    setProbeBusy(true);
+    setTopError('');
+    try {
+      const res = await probeUsersDocWrite(fbUser);
+      setProbeResult(res);
+      notify(res.ok ? 'Users ডক রাইট টেস্ট সফল' : 'Users ডক রাইট টেস্ট ব্যর্থ');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'রাইট টেস্ট চালানো যায়নি';
+      setTopError(msg);
+      notify(msg);
+    } finally {
+      setProbeBusy(false);
     }
   };
 
@@ -113,25 +148,34 @@ export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
           <span className="eyebrow">অ্যাডমিন ডায়াগনস্টিক (firestore.rules অপরিবর্তিত)</span>
           <h3><Stethoscope size={17} /> ডেইলি চেক-ইন সমস্যা পরীক্ষা</h3>
           <p>
-            কোন Firebase প্রজেক্টে যুক্ত, টোকেন রিফ্রেশের পর ইমেইল যাচাই অবস্থা, <code>users/&#123;uid&#125;</code>-এর ১৮টি ফিল্ড,
-            আজকের ledger ডকুমেন্ট এবং ফোনের দিন বনাম সার্ভারের দিন — সব একসাথে পরীক্ষা করুন।
+            কোন Firebase প্রজেক্টে যুক্ত, টোকেন রিফ্রেশের পর ইমেইল যাচাই অবস্থা, <code>users/&#123;uid&#125;</code>-এর ১৮টি বাধ্যতামূলক ও ২টি ঐচ্ছিক ফিল্ড
+            (<code>avatarUrl</code>, <code>referredByUid</code>), আজকের ledger ডকুমেন্ট এবং ফোনের দিন বনাম সার্ভারের দিন — সব একসাথে পরীক্ষা করুন।
           </p>
         </div>
         <div className="diag-actions">
           <button
             type="button"
             className="primary-btn"
-            disabled={busy || repairBusy}
+            disabled={busy || repairBusy || probeBusy}
             onClick={() => void runCheck()}
           >
             <RefreshCw size={15} className={busy ? 'spin-icon' : ''} />
             {busy ? 'পরীক্ষা চলছে...' : 'সমস্যা পরীক্ষা'}
           </button>
+          <button
+            type="button"
+            className="secondary-btn"
+            disabled={probeBusy || busy || repairBusy}
+            onClick={() => void runUsersProbe()}
+          >
+            <ShieldCheck size={15} />
+            {probeBusy ? 'টেস্ট হচ্ছে...' : 'Users ডক রাইট টেস্ট'}
+          </button>
           {report && report.missingKeys.length > 0 && (
             <button
               type="button"
               className="secondary-btn diag-repair-btn"
-              disabled={repairBusy || busy}
+              disabled={repairBusy || busy || probeBusy}
               onClick={() => void runRepair()}
             >
               <Wrench size={15} />
@@ -155,6 +199,18 @@ export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
             <b>{repairResult.messageBn}</b>
             {repairResult.errorMessage && (
               <div className="diag-subtext">বিস্তারিত: {repairResult.errorMessage}</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {probeResult && (
+        <div className={`diag-banner ${probeResult.ok ? 'diag-ok' : 'diag-bad'}`}>
+          {probeResult.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+          <div>
+            <b>{probeResult.messageBn}</b>
+            {probeResult.errorMessage && (
+              <div className="diag-subtext">বিস্তারিত: {probeResult.errorMessage}</div>
             )}
           </div>
         </div>
@@ -256,7 +312,7 @@ export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
 
           <div className="diag-fields-head">
             <h4>
-              users/{report.uid} ফিল্ড যাচাই (মোট ১৮টি)
+              users/{report.uid} ফিল্ড যাচাই (মোট ২০টি: ১৮টি বাধ্যতামূলক + ২টি ঐচ্ছিক)
             </h4>
             <div className="diag-counts">
               <span className="status-pill paid">সঠিক: {bnInt(report.fields.filter((f) => f.status === 'ok').length)}</span>
@@ -322,7 +378,7 @@ export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
             </table>
           </div>
 
-          {(problemFields.length > 0 || (repairResult && !repairResult.ok)) && (
+          {(problemFields.length > 0 || (repairResult && !repairResult.ok) || probeResult) && (
             <div className="diag-console-guide">
               <h4>Firebase Console-এ কী করতে হবে</h4>
               <ol>
@@ -379,10 +435,17 @@ export function AdminCheckinDiagnostics({ notify, onRefreshMe }: Props) {
                   </li>
                 )}
                 <li>
-                  যদি উপরের ১৮টি ফিল্ড, ইমেইল যাচাই, সার্ভারের দিন এবং আজকের ledger ডক সবই ঠিক দেখায়, তবুও{' '}
+                  মনে রাখবেন: Firestore-এ কোনো সংখ্যা <b>float</b> (যেমন <code>0.0</code> বা <code>100.0</code>) হিসেবে সংরক্ষিত থাকলেও
+                  ব্রাউজারের JS SDK সেটিকে পূর্ণসংখ্যা হিসেবে দেখায়, কিন্তু Rules-এর <code>is int</code> সেটি প্রত্যাখ্যান করে।
+                  <b>Users ডক রাইট টেস্ট</b> ব্যর্থ হলে Console-এ সব সংখ্যা ফিল্ড <b>number (পূর্ণসংখ্যা)</b> কি না যাচাই করুন।
+                </li>
+                <li>
+                  যদি উপরের সব ফিল্ড, <b>Users ডক রাইট টেস্ট</b>, ইমেইল যাচাই, সার্ভারের দিন এবং আজকের ledger ডক সবই ঠিক দেখায়, তবুও{' '}
                   <code>permission-denied</code> আসে — তবে Firebase Console → <b>Firestore Database → Rules</b>-এ গিয়ে
-                  বর্তমানে <b>Published</b> থাকা রুলসটি মিলিয়ে দেখুন (কোনো পুরনো সংস্করণ পাবলিশ আছে কিনা বা{' '}
-                  <code>users/&#123;uid&#125;/ledger/checkin_&#123;day&#125;</code>-এ Rules Playground দিয়ে টেস্ট করে দেখুন ঠিক কোন লাইনে <code>false</code> হচ্ছে)।
+                  বর্তমানে <b>Published</b> থাকা রুলসটি মিলিয়ে দেখুন এবং <b>Rules Playground</b>-এ{' '}
+                  <code>users/{report.uid}/ledger/checkin_{report.deviceBdDay}</code> (create, uid: <code>{report.uid}</code>,
+                  email: <code>{report.authEmail || 'shayedafride@gmail.com'}</code>, <code>email_verified: true</code>) টেস্ট করে দেখুন
+                  ঠিক কোন লাইনে <code>false</code> হচ্ছে।
                 </li>
               </ol>
             </div>
